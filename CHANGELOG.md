@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.4f ]
+
+**⬩ bug fixes**
+
+- resolve ui and capture issues, improve robustness
+
+---
+
 ## [ v0.0.4 ]
 
 **⬩ whats new**
