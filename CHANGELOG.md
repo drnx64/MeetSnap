@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.12 ]
+
+**⬩ bug fixes**
+
+- resolve csp audio failure and improve capture reliability
+
+---
+
 ## [ v0.0.11a ]
 
 ---
