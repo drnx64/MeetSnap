@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.10 ]
+
+**⬩ bug fixes**
+
+- resolve capture permission error by omitting windowid and adding all_urls fallback
+
+---
+
 ## [ v0.0.9 ]
 
 **⬩ bug fixes**
