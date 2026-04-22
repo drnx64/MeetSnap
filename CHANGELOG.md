@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.3 ]
+
+**⬩ whats new**
+
+- add dynamic date/time stamp and brand watermark to screenshots
+
+---
+
 ## [ v0.0.2 ]
 
 **⬩ whats new**
