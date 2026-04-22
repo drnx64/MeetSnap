@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.9 ]
+
+**⬩ bug fixes**
+
+- resolve unknown permission error and csp inline script violation
+
+---
+
 ## [ v0.0.8 ]
 
 **⬩ whats new**
