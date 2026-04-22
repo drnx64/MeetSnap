@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.6 ]
+
+**⬩ bug fixes**
+
+- resolve capture permission error by making meet permissions required
+
+---
+
 ## [ v0.0.5 ]
 
 **⬩ bug fixes**
