@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.11 ]
+
+**⬩ whats new**
+
+- move watermark to bottom-left with dynamic margin
+
+---
+
 ## [ v0.0.10 ]
 
 **⬩ bug fixes**
