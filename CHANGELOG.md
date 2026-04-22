@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.14 ]
+
+**⬩ bug fixes**
+
+- resolve all capture and audio issues using offscreen documents and refined logic
+
+---
+
 ## [ v0.0.13 ]
 
 **⬩ bug fixes**
