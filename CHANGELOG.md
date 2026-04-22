@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.8 ]
+
+**⬩ whats new**
+
+- enhance watermark date/time visibility and size
+
+---
+
 ## [ v0.0.7 ]
 
 **⬩ whats new**
