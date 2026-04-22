@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.13 ]
+
+**⬩ bug fixes**
+
+- resolve csp audio issue with web audio api and reinforce capture engine
+
+---
+
 ## [ v0.0.12 ]
 
 **⬩ bug fixes**
