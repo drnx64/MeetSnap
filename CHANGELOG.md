@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.5 ]
+
+**⬩ bug fixes**
+
+- maximize robustness of ui injection and screenshot pipeline
+
+---
+
 ## [ v0.0.4f ]
 
 **⬩ bug fixes**
