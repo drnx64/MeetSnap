@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.7 ]
+
+**⬩ whats new**
+
+- add verbose debug logging and broad host permissions
+
+---
+
 ## [ v0.0.6 ]
 
 **⬩ bug fixes**
