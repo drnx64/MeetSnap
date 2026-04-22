@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.4 ]
+
+**⬩ whats new**
+
+- refine watermark, add auto-tiled layout, and rebrand diagnostic data
+
+---
+
 ## [ v0.0.3 ]
 
 **⬩ whats new**
