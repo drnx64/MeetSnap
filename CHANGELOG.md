@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.20 ]
+
+**⬩ bug fixes**
+
+- resolve syntax error, correct discord token, and improve clipboard reliability
+
+---
+
 ## [ v0.0.19 ]
 
 **⬩ bug fixes**
