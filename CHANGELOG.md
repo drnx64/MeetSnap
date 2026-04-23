@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.17 ]
+
+**⬩ refactor**
+
+- overhaul offscreen delegation for robust clipboard and diagnostic delivery
+
+---
+
 ## [ v0.0.16f ]
 
 **⬩ bug fixes**
