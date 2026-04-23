@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.1.6 ]
+
+**⬩ bug fixes**
+
+- ensure drag handlers are registered for all injection paths
+
+---
+
 ## [ v0.1.5 ]
 
 **⬩ bug fixes**
