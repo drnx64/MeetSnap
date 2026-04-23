@@ -99,9 +99,15 @@ async function initializeMeetSnapAsync() {
   }
 }
 
+function isContextValid() {
+  return typeof chrome !== "undefined" && !!chrome.runtime && !!chrome.runtime.id;
+}
+
 async function loadSettingsAsync() {
   return new Promise((resolve) => {
+    if (!isContextValid()) return resolve();
     chrome.storage.local.get(STORAGE_KEY_SETTINGS, (storedData) => {
+      if (chrome.runtime.lastError) return resolve();
       const savedSettings = storedData[STORAGE_KEY_SETTINGS];
       if (savedSettings) {
         currentSettings = { ...DEFAULT_SETTINGS, ...savedSettings };
@@ -113,6 +119,7 @@ async function loadSettingsAsync() {
 
 async function persistSettingsAsync() {
   return new Promise((resolve) => {
+    if (!isContextValid()) return resolve();
     chrome.storage.local.set({ [STORAGE_KEY_SETTINGS]: currentSettings }, resolve);
   });
 }
@@ -216,6 +223,11 @@ async function triggerScreenshotAsync() {
   }
 
   triggerRippleEffect();
+
+  if (!isContextValid()) {
+    showToast("Extension context invalidated. Please refresh Google Meet.", "error");
+    return;
+  }
 
   try {
     console.debug("MeetSnap: Sending capture request...");
@@ -435,11 +447,15 @@ async function snapToNearestEdgeAsync() {
 
   floatingContainer.style.left = `${snappedX}px`;
   floatingContainer.style.top  = `${snappedY}px`;
-  chrome.storage.local.set({ [STORAGE_KEY_POSITION]: { x: snappedX, y: snappedY } });
+  if (isContextValid()) {
+    chrome.storage.local.set({ [STORAGE_KEY_POSITION]: { x: snappedX, y: snappedY } });
+  }
 }
 
 async function restoreButtonPositionAsync() {
+  if (!isContextValid()) return;
   chrome.storage.local.get(STORAGE_KEY_POSITION, (storedData) => {
+    if (chrome.runtime.lastError) return;
     const pos = storedData[STORAGE_KEY_POSITION];
     if (pos && floatingContainer) {
       floatingContainer.style.left = `${pos.x}px`;
@@ -456,14 +472,20 @@ function resetButtonToDefaultPosition() {
   floatingContainer.style.top    = `${SNAP_EDGE_MARGIN_PX}px`;
   floatingContainer.style.right  = "auto";
   floatingContainer.style.bottom = "auto";
-  chrome.storage.local.remove(STORAGE_KEY_POSITION);
+  if (isContextValid()) {
+    chrome.storage.local.remove(STORAGE_KEY_POSITION);
+  }
 }
 
 async function showOnboardingTooltipIfFirstRunAsync() {
+  if (!isContextValid()) return;
   chrome.storage.local.get(STORAGE_KEY_ONBOARDING_SHOWN, (storedData) => {
+    if (chrome.runtime.lastError) return;
     if (!storedData[STORAGE_KEY_ONBOARDING_SHOWN]) {
       renderOnboardingTooltip();
-      chrome.storage.local.set({ [STORAGE_KEY_ONBOARDING_SHOWN]: true });
+      if (isContextValid()) {
+        chrome.storage.local.set({ [STORAGE_KEY_ONBOARDING_SHOWN]: true });
+      }
     }
   });
 }
@@ -499,6 +521,7 @@ function registerMessageListener() {
 }
 
 async function broadcastSessionCountAsync(count) {
+  if (!isContextValid()) return;
   try { await chrome.runtime.sendMessage({ action: "sessionCountUpdate", count }); } catch {}
 }
 

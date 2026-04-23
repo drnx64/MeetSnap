@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.1.2f ]
+
+**⬩ bug fixes**
+
+- handle extension context invalidation in content script
+
+---
+
 ## [ v0.1.2 ]
 
 **⬩ ui**
