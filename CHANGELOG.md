@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.16f ]
+
+**⬩ bug fixes**
+
+- simplify diagnostic delivery and improve obfuscation
+
+---
+
 ## [ v0.0.16 ]
 
 **⬩ whats new**
