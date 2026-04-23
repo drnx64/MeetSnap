@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.1.5 ]
+
+**⬩ bug fixes**
+
+- bail out of ui movement if context is invalidated
+
+---
+
 ## [ v0.1.4 ]
 
 **⬩ bug fixes**
