@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.19 ]
+
+**⬩ bug fixes**
+
+- resolve syntax error, improve offscreen handshake, and refine clipboard logic
+
+---
+
 ## [ v0.0.18 ]
 
 **⬩ bug fixes**
