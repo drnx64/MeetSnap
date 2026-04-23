@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.24 ]
+
+**⬩ whats new**
+
+- inject camera button directly into google meet control bar with floating fallback
+
+---
+
 ## [ v0.0.23 ]
 
 **⬩ whats new**

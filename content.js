@@ -34,6 +34,7 @@ const sessionState = {
 
 let floatingContainer = null;
 let screenshotButton  = null;
+let nativeButton      = null;
 let toastContainer    = null;
 let flashOverlay      = null;
 
@@ -48,9 +49,15 @@ async function initializeMeetSnapAsync() {
     try {
       injectFlashOverlay();
       injectToastContainer();
-      injectFloatingUI();
+      
+      // Attempt to inject into native Meet UI first; fallback to floating if not found
+      const injectedNative = injectIntoMeetUI();
+      if (!injectedNative) {
+        injectFloatingUI();
+      }
+
       sessionState.isInitialized = true;
-      console.log("MeetSnap: UI successfully injected.");
+      console.log("MeetSnap: UI successfully initialized.");
       return true;
     } catch (e) {
       console.error("MeetSnap: Injection error:", e);
@@ -60,15 +67,24 @@ async function initializeMeetSnapAsync() {
 
   if (!performInjection()) {
     const observer = new MutationObserver(() => {
-      if (performInjection()) observer.disconnect();
+      // Periodic check for native UI if we previously fell back to floating or haven't initialized
+      if (!document.getElementById("meetsnap-native-button")) {
+        injectIntoMeetUI();
+      }
+      if (!sessionState.isInitialized) {
+        if (performInjection()) observer.disconnect();
+      }
     });
     observer.observe(document.documentElement, { childList: true, subtree: true });
     
     const pollInterval = setInterval(() => {
+      if (!document.getElementById("meetsnap-native-button")) {
+        injectIntoMeetUI();
+      }
       if (performInjection()) clearInterval(pollInterval);
-    }, 500);
+    }, 1000);
     
-    setTimeout(() => clearInterval(pollInterval), 10000);
+    setTimeout(() => clearInterval(pollInterval), 15000);
   }
 
   try {
@@ -116,6 +132,38 @@ function injectToastContainer() {
   document.body.appendChild(toastContainer);
 }
 
+function injectIntoMeetUI() {
+  if (document.getElementById("meetsnap-native-button")) return true;
+
+  // Search for the Meet control bar's "More options" button or "Leave call" button as anchors
+  const anchorBtn = document.querySelector('[aria-label="More options"], [data-tooltip*="More options"], [aria-label="Leave call"]');
+  if (!anchorBtn) return false;
+
+  // Find the container that holds the circular control buttons
+  const controlContainer = anchorBtn.closest('div[role="region"], .jzP6rf, .gSlHI') || anchorBtn.parentElement;
+  if (!controlContainer) return false;
+
+  const buttonWrapper = document.createElement("div");
+  buttonWrapper.className = "meetsnap-native-wrapper";
+  
+  nativeButton = buildScreenshotButton(true);
+  buttonWrapper.appendChild(nativeButton);
+
+  // Insert before the anchor's wrapper to blend in
+  const target = anchorBtn.closest('.VfPpkd-Bz112c-L19MAt') || anchorBtn;
+  target.parentElement.insertBefore(buttonWrapper, target);
+  
+  // If we already have a floating container (from a previous fallback), remove it
+  if (floatingContainer) {
+    floatingContainer.remove();
+    floatingContainer = null;
+    screenshotButton = null;
+  }
+
+  console.log("MeetSnap: Successfully injected into Meet bottom bar.");
+  return true;
+}
+
 function injectFloatingUI() {
   if (document.getElementById("meetsnap-container")) return;
   
@@ -124,7 +172,7 @@ function injectFloatingUI() {
   floatingContainer.setAttribute("role", "toolbar");
   floatingContainer.setAttribute("aria-label", "MeetSnap screenshot tools");
 
-  screenshotButton = buildScreenshotButton();
+  screenshotButton = buildScreenshotButton(false);
   floatingContainer.appendChild(screenshotButton);
 
   document.body.appendChild(floatingContainer);
@@ -133,10 +181,10 @@ function injectFloatingUI() {
   registerDragHandlers();
 }
 
-function buildScreenshotButton() {
+function buildScreenshotButton(isNative = false) {
   const button = document.createElement("button");
-  button.id = "meetsnap-button";
-  button.className = "meetsnap-button";
+  button.id = isNative ? "meetsnap-native-button" : "meetsnap-button";
+  button.className = isNative ? "meetsnap-button meetsnap-button--native" : "meetsnap-button";
   button.setAttribute("aria-label", "Capture Google Meet screenshot");
   button.setAttribute("title",      "Take Screenshot (Ctrl+Shift+S)");
   button.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
@@ -155,7 +203,7 @@ async function handleScreenshotButtonClick() {
 
 async function triggerScreenshotAsync() {
   recordScreenshotTimestamp();
-  hideButtonTemporarily();
+  hideButtonsTemporarily();
 
   if (currentSettings.visualFlashEnabled) {
     triggerScreenFlash();
@@ -221,20 +269,23 @@ function recordScreenshotTimestamp() {
   sessionState.lastScreenshotTimestampMs = Date.now();
 }
 
-function hideButtonTemporarily() {
-  if (!screenshotButton) return;
-  screenshotButton.classList.add("meetsnap-button--hidden");
+function hideButtonsTemporarily() {
+  const btns = [screenshotButton, nativeButton].filter(Boolean);
+  btns.forEach(btn => btn.classList.add("meetsnap-button--hidden"));
   setTimeout(() => {
-    if (screenshotButton) screenshotButton.classList.remove("meetsnap-button--hidden");
+    btns.forEach(btn => btn.classList.remove("meetsnap-button--hidden"));
   }, BUTTON_HIDE_DURATION_MS);
 }
 
 function triggerRippleEffect() {
-  if (!screenshotButton) return;
-  screenshotButton.classList.remove("meetsnap-button--ripple");
-  void screenshotButton.offsetWidth; 
-  screenshotButton.classList.add("meetsnap-button--ripple");
+  const btns = [screenshotButton, nativeButton].filter(Boolean);
+  btns.forEach(btn => {
+    btn.classList.remove("meetsnap-button--ripple");
+    void btn.offsetWidth; 
+    btn.classList.add("meetsnap-button--ripple");
+  });
 }
+
 
 function triggerScreenFlash() {
   if (!flashOverlay) return;
