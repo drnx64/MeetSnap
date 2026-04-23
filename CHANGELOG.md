@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.16 ]
+
+**⬩ whats new**
+
+- replace synthetic white noise with custom shutter sound from b64
+
+---
+
 ## [ v0.0.15 ]
 
 **⬩ whats new**
