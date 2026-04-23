@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.1.0 ]
+
+**⬩ whats new**
+
+- make ui moveable by dragging the button and allow undocking the native button
+
+---
+
 ## [ v0.0.24 ]
 
 **⬩ whats new**

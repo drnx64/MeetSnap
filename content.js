@@ -27,6 +27,9 @@ const sessionState = {
   screenshotCount:          0,
   lastScreenshotTimestampMs: 0,
   isDragging:               false,
+  dragMoved:                false,
+  dragStartX:               0,
+  dragStartY:               0,
   dragOffsetX:              0,
   dragOffsetY:              0,
   isInitialized:            false
@@ -193,7 +196,10 @@ function buildScreenshotButton(isNative = false) {
   return button;
 }
 
-async function handleScreenshotButtonClick() {
+async function handleScreenshotButtonClick(event) {
+  // If we were dragging, don't trigger the click
+  if (sessionState.dragMoved) return;
+
   if (isRateLimited()) {
     showToast("Wait before taking another screenshot", "warning");
     return;
@@ -320,32 +326,84 @@ function showToast(message, level) {
 }
 
 function registerDragHandlers() {
-  if (!floatingContainer) return;
-  floatingContainer.addEventListener("mousedown",  handleDragMouseDown);
+  if (floatingContainer) {
+    floatingContainer.addEventListener("mousedown",  handleDragMouseDown);
+  }
+  // Also allow dragging the native button to "undock" it
+  document.addEventListener("mousedown", (e) => {
+    if (e.target.closest("#meetsnap-native-button")) {
+      handleDragMouseDown(e);
+    }
+  });
   document.addEventListener("mousemove",           handleDragMouseMove);
   document.addEventListener("mouseup",             handleDragEnd);
 }
 
 function handleDragMouseDown(mouseEvent) {
-  if (mouseEvent.target.closest(".meetsnap-button")) return;
+  const target = mouseEvent.target.closest("#meetsnap-container, #meetsnap-native-button");
+  if (!target) return;
+
   sessionState.isDragging = true;
-  const rect = floatingContainer.getBoundingClientRect();
-  sessionState.dragOffsetX = mouseEvent.clientX - rect.left;
-  sessionState.dragOffsetY = mouseEvent.clientY - rect.top;
-  floatingContainer.classList.add("meetsnap-container--dragging");
+  sessionState.dragMoved = false;
+  sessionState.dragStartX = mouseEvent.clientX;
+  sessionState.dragStartY = mouseEvent.clientY;
+
+  // If we grabbed the native button, we prepare to "undock" it
+  if (target.id === "meetsnap-native-button") {
+    // We don't have a container yet, so we'll create/use the floating one once moved
+    sessionState.dragOffsetX = 24; // Center of button roughly
+    sessionState.dragOffsetY = 24;
+  } else {
+    const rect = floatingContainer.getBoundingClientRect();
+    sessionState.dragOffsetX = mouseEvent.clientX - rect.left;
+    sessionState.dragOffsetY = mouseEvent.clientY - rect.top;
+    floatingContainer.classList.add("meetsnap-container--dragging");
+  }
 }
 
 function handleDragMouseMove(mouseEvent) {
   if (!sessionState.isDragging) return;
-  mouseEvent.preventDefault();
-  translateContainerToPointer(mouseEvent.clientX, mouseEvent.clientY);
+  
+  const deltaX = Math.abs(mouseEvent.clientX - sessionState.dragStartX);
+  const deltaY = Math.abs(mouseEvent.clientY - sessionState.dragStartY);
+  
+  // Threshold to distinguish click from drag
+  if (!sessionState.dragMoved && (deltaX > 5 || deltaY > 5)) {
+    sessionState.dragMoved = true;
+    
+    // If dragging a native button, convert it to floating now
+    if (!floatingContainer) {
+      injectFloatingUI();
+      // Position it immediately under the cursor
+      translateContainerToPointer(mouseEvent.clientX, mouseEvent.clientY);
+      // Remove native button to prevent duplicates
+      if (nativeButton) {
+        const wrapper = nativeButton.closest(".meetsnap-native-wrapper");
+        if (wrapper) wrapper.remove();
+        nativeButton = null;
+      }
+    }
+  }
+
+  if (sessionState.dragMoved) {
+    mouseEvent.preventDefault();
+    translateContainerToPointer(mouseEvent.clientX, mouseEvent.clientY);
+  }
 }
 
 function handleDragEnd() {
   if (!sessionState.isDragging) return;
   sessionState.isDragging = false;
-  floatingContainer.classList.remove("meetsnap-container--dragging");
-  snapToNearestEdgeAsync();
+  
+  if (floatingContainer) {
+    floatingContainer.classList.remove("meetsnap-container--dragging");
+    if (sessionState.dragMoved) {
+      snapToNearestEdgeAsync();
+    }
+  }
+  
+  // Reset dragMoved after a short delay so the click event can be intercepted if needed
+  setTimeout(() => { sessionState.dragMoved = false; }, 50);
 }
 
 function translateContainerToPointer(pointerX, pointerY) {
