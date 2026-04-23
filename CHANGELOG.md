@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.23 ]
+
+**⬩ whats new**
+
+- move dynamic timestamp from dom to image watermark
+
+---
+
 ## [ v0.0.22 ]
 
 **⬩ whats new**
