@@ -70,6 +70,10 @@ async function initializeMeetSnapAsync() {
 
   if (!performInjection()) {
     const observer = new MutationObserver(() => {
+      if (!isContextValid()) {
+        observer.disconnect();
+        return;
+      }
       // Periodic check for native UI if we previously fell back to floating or haven't initialized
       if (!document.getElementById("meetsnap-native-button")) {
         injectIntoMeetUI();
@@ -81,6 +85,10 @@ async function initializeMeetSnapAsync() {
     observer.observe(document.documentElement, { childList: true, subtree: true });
     
     const pollInterval = setInterval(() => {
+      if (!isContextValid()) {
+        clearInterval(pollInterval);
+        return;
+      }
       if (!document.getElementById("meetsnap-native-button")) {
         injectIntoMeetUI();
       }
@@ -100,7 +108,11 @@ async function initializeMeetSnapAsync() {
 }
 
 function isContextValid() {
-  return typeof chrome !== "undefined" && !!chrome.runtime && !!chrome.runtime.id;
+  try {
+    return !!(chrome && chrome.runtime && chrome.runtime.id);
+  } catch (e) {
+    return false;
+  }
 }
 
 async function loadSettingsAsync() {

@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.1.3 ]
+
+**⬩ bug fixes**
+
+- robust context validation and stop loops on invalidation
+
+---
+
 ## [ v0.1.2f ]
 
 **⬩ bug fixes**
