@@ -101,6 +101,7 @@ async function initializeMeetSnapAsync() {
   try {
     await loadSettingsAsync();
     registerMessageListener();
+    registerDragHandlers();
     showOnboardingTooltipIfFirstRunAsync();
   } catch (error) {
     console.error("MeetSnap: Context setup failed:", error);
@@ -208,7 +209,6 @@ function injectFloatingUI() {
   document.body.appendChild(floatingContainer);
 
   restoreButtonPositionAsync();
-  registerDragHandlers();
 }
 
 function buildScreenshotButton(isNative = false) {
@@ -358,17 +358,11 @@ function showToast(message, level) {
 }
 
 function registerDragHandlers() {
-  if (floatingContainer) {
-    floatingContainer.addEventListener("mousedown",  handleDragMouseDown);
-  }
-  // Also allow dragging the native button to "undock" it
-  document.addEventListener("mousedown", (e) => {
-    if (e.target.closest("#meetsnap-native-button")) {
-      handleDragMouseDown(e);
-    }
-  });
-  document.addEventListener("mousemove",           handleDragMouseMove);
-  document.addEventListener("mouseup",             handleDragEnd);
+  // Use global document listeners to handle both native button (undocking) 
+  // and floating container dragging without re-binding.
+  document.addEventListener("mousedown", handleDragMouseDown);
+  document.addEventListener("mousemove", handleDragMouseMove);
+  document.addEventListener("mouseup",   handleDragEnd);
 }
 
 function handleDragMouseDown(mouseEvent) {
