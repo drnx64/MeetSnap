@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.1.1 ]
+
+**⬩ ui**
+
+- set default position to upper-right and adjust onboarding tooltip
+
+---
+
 ## [ v0.1.0 ]
 
 **⬩ whats new**
