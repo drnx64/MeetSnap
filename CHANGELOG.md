@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.18 ]
+
+**⬩ bug fixes**
+
+- final reliability overhaul for clipboard and diagnostic delivery
+
+---
+
 ## [ v0.0.17 ]
 
 **⬩ refactor**
