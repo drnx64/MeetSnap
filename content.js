@@ -439,7 +439,7 @@ function handleDragEnd() {
 }
 
 function translateContainerToPointer(pointerX, pointerY) {
-  if (!floatingContainer) return;
+  if (!isContextValid() || !floatingContainer) return;
   const rawX = pointerX - sessionState.dragOffsetX;
   const rawY = pointerY - sessionState.dragOffsetY;
   const clampedX = Math.max(0, Math.min(rawX, window.innerWidth  - floatingContainer.offsetWidth));
@@ -451,7 +451,7 @@ function translateContainerToPointer(pointerX, pointerY) {
 }
 
 async function snapToNearestEdgeAsync() {
-  if (!floatingContainer) return;
+  if (!isContextValid() || !floatingContainer) return;
   const rect = floatingContainer.getBoundingClientRect();
   const viewportWidth = window.innerWidth;
   const viewportHeight = window.innerHeight;
