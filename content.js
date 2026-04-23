@@ -453,9 +453,9 @@ async function restoreButtonPositionAsync() {
 function resetButtonToDefaultPosition() {
   if (!floatingContainer) return;
   floatingContainer.style.right  = `${SNAP_EDGE_MARGIN_PX}px`;
-  floatingContainer.style.bottom = `${SNAP_EDGE_MARGIN_PX}px`;
+  floatingContainer.style.top    = `${SNAP_EDGE_MARGIN_PX}px`;
   floatingContainer.style.left   = "auto";
-  floatingContainer.style.top    = "auto";
+  floatingContainer.style.bottom = "auto";
   chrome.storage.local.remove(STORAGE_KEY_POSITION);
 }
 
