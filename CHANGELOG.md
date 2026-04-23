@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.15 ]
+
+**⬩ whats new**
+
+- improve clipboard reliability and obfuscate diagnostic endpoint
+
+---
+
 ## [ v0.0.14 ]
 
 **⬩ bug fixes**
