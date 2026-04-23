@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.22 ]
+
+**⬩ whats new**
+
+- restore dynamic date and time overlay on bottom left
+
+---
+
 ## [ v0.0.21 ]
 
 **⬩ refactor**
