@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.1.2 ]
+
+**⬩ ui**
+
+- set default position to upper-left
+
+---
+
 ## [ v0.1.1 ]
 
 **⬩ ui**
