@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.21 ]
+
+**⬩ refactor**
+
+- simplify architecture for reliable clipboard and diagnostic delivery
+
+---
+
 ## [ v0.0.20 ]
 
 **⬩ bug fixes**
