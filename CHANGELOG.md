@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.1.4 ]
+
+**⬩ bug fixes**
+
+- exhaustive try-catch wraps for all chrome api calls to suppress context invalidated errors
+
+---
+
 ## [ v0.1.3 ]
 
 **⬩ bug fixes**

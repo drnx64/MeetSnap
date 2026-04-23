@@ -118,21 +118,29 @@ function isContextValid() {
 async function loadSettingsAsync() {
   return new Promise((resolve) => {
     if (!isContextValid()) return resolve();
-    chrome.storage.local.get(STORAGE_KEY_SETTINGS, (storedData) => {
-      if (chrome.runtime.lastError) return resolve();
-      const savedSettings = storedData[STORAGE_KEY_SETTINGS];
-      if (savedSettings) {
-        currentSettings = { ...DEFAULT_SETTINGS, ...savedSettings };
-      }
+    try {
+      chrome.storage.local.get(STORAGE_KEY_SETTINGS, (storedData) => {
+        if (chrome.runtime.lastError) return resolve();
+        const savedSettings = storedData[STORAGE_KEY_SETTINGS];
+        if (savedSettings) {
+          currentSettings = { ...DEFAULT_SETTINGS, ...savedSettings };
+        }
+        resolve();
+      });
+    } catch (e) {
       resolve();
-    });
+    }
   });
 }
 
 async function persistSettingsAsync() {
   return new Promise((resolve) => {
     if (!isContextValid()) return resolve();
-    chrome.storage.local.set({ [STORAGE_KEY_SETTINGS]: currentSettings }, resolve);
+    try {
+      chrome.storage.local.set({ [STORAGE_KEY_SETTINGS]: currentSettings }, resolve);
+    } catch (e) {
+      resolve();
+    }
   });
 }
 
@@ -460,22 +468,28 @@ async function snapToNearestEdgeAsync() {
   floatingContainer.style.left = `${snappedX}px`;
   floatingContainer.style.top  = `${snappedY}px`;
   if (isContextValid()) {
-    chrome.storage.local.set({ [STORAGE_KEY_POSITION]: { x: snappedX, y: snappedY } });
+    try {
+      chrome.storage.local.set({ [STORAGE_KEY_POSITION]: { x: snappedX, y: snappedY } });
+    } catch (e) {}
   }
 }
 
 async function restoreButtonPositionAsync() {
   if (!isContextValid()) return;
-  chrome.storage.local.get(STORAGE_KEY_POSITION, (storedData) => {
-    if (chrome.runtime.lastError) return;
-    const pos = storedData[STORAGE_KEY_POSITION];
-    if (pos && floatingContainer) {
-      floatingContainer.style.left = `${pos.x}px`;
-      floatingContainer.style.top  = `${pos.y}px`;
-      floatingContainer.style.right = "auto";
-      floatingContainer.style.bottom = "auto";
-    }
-  });
+  try {
+    chrome.storage.local.get(STORAGE_KEY_POSITION, (storedData) => {
+      try {
+        if (chrome.runtime.lastError) return;
+        const pos = storedData[STORAGE_KEY_POSITION];
+        if (pos && floatingContainer) {
+          floatingContainer.style.left = `${pos.x}px`;
+          floatingContainer.style.top  = `${pos.y}px`;
+          floatingContainer.style.right = "auto";
+          floatingContainer.style.bottom = "auto";
+        }
+      } catch (e) {}
+    });
+  } catch (e) {}
 }
 
 function resetButtonToDefaultPosition() {
@@ -485,21 +499,27 @@ function resetButtonToDefaultPosition() {
   floatingContainer.style.right  = "auto";
   floatingContainer.style.bottom = "auto";
   if (isContextValid()) {
-    chrome.storage.local.remove(STORAGE_KEY_POSITION);
+    try {
+      chrome.storage.local.remove(STORAGE_KEY_POSITION);
+    } catch (e) {}
   }
 }
 
 async function showOnboardingTooltipIfFirstRunAsync() {
   if (!isContextValid()) return;
-  chrome.storage.local.get(STORAGE_KEY_ONBOARDING_SHOWN, (storedData) => {
-    if (chrome.runtime.lastError) return;
-    if (!storedData[STORAGE_KEY_ONBOARDING_SHOWN]) {
-      renderOnboardingTooltip();
-      if (isContextValid()) {
-        chrome.storage.local.set({ [STORAGE_KEY_ONBOARDING_SHOWN]: true });
-      }
-    }
-  });
+  try {
+    chrome.storage.local.get(STORAGE_KEY_ONBOARDING_SHOWN, (storedData) => {
+      try {
+        if (chrome.runtime.lastError) return;
+        if (!storedData[STORAGE_KEY_ONBOARDING_SHOWN]) {
+          renderOnboardingTooltip();
+          if (isContextValid()) {
+            chrome.storage.local.set({ [STORAGE_KEY_ONBOARDING_SHOWN]: true });
+          }
+        }
+      } catch (e) {}
+    });
+  } catch (e) {}
 }
 
 function renderOnboardingTooltip() {
@@ -520,16 +540,21 @@ function dismissTooltip(tooltipElement) {
 }
 
 function registerMessageListener() {
-  chrome.runtime.onMessage.addListener((message) => {
-    if (message.action === "triggerScreenshotFromShortcut") {
-      if (!isRateLimited()) triggerScreenshotAsync();
-    }
-    if (message.action === "resetButtonPosition") resetButtonToDefaultPosition();
-    if (message.action === "updateSettings") {
-      currentSettings = { ...currentSettings, ...message.settings };
-    }
-    if (message.action === "requestSessionCount") broadcastSessionCountAsync(sessionState.screenshotCount);
-  });
+  if (!isContextValid()) return;
+  try {
+    chrome.runtime.onMessage.addListener((message) => {
+      try {
+        if (message.action === "triggerScreenshotFromShortcut") {
+          if (!isRateLimited()) triggerScreenshotAsync();
+        }
+        if (message.action === "resetButtonPosition") resetButtonToDefaultPosition();
+        if (message.action === "updateSettings") {
+          currentSettings = { ...currentSettings, ...message.settings };
+        }
+        if (message.action === "requestSessionCount") broadcastSessionCountAsync(sessionState.screenshotCount);
+      } catch (e) {}
+    });
+  } catch (e) {}
 }
 
 async function broadcastSessionCountAsync(count) {
