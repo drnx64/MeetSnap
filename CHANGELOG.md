@@ -2,6 +2,19 @@
 
 ---
 
+## [ v0.2.1f ]
+
+**⬩ bug fixes**
+
+- width-bound watermark sizing and a working update-install path
+- base is now min(width/48, height/26): w/48 reproduces the calibrated
+- both terms scale with the dpr-scaled bitmap, so the result stays
+- chrome refuses drag-drop installs of off-store .crx files with
+- version.json gains zipurl and updateavailable carries it through
+- bump version to 1.2.1
+
+---
+
 ## [ v0.2.0 ]
 
 **⬩ whats new**

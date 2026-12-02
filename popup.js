@@ -266,8 +266,12 @@ async function initUpdateBannerAsync() {
 
     updateNowButton.addEventListener("click", async () => {
       try {
-        if (remote.crxUrl) {
-          await chrome.downloads.download({ url: remote.crxUrl, saveAs: false });
+        // Chrome blocks drag-drop installs of off-store .crx files
+        // (CRX_REQUIRED_PROOF_MISSING), so the zip + Load unpacked path is
+        // the one that actually works. crxUrl stays as a fallback.
+        const downloadUrl = remote.zipUrl || remote.crxUrl;
+        if (downloadUrl) {
+          await chrome.downloads.download({ url: downloadUrl, saveAs: false });
         }
         await chrome.tabs.create({ url: "chrome://extensions" });
         // Inline helper: explain the manual unpacked-install step.
