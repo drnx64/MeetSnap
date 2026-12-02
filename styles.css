@@ -2,26 +2,68 @@
    MeetSnap — Content Script Stylesheet
    Injected into Google Meet pages alongside content.js.
 
-   Design: dark-first, DM Mono typeface, electric cyan (#00e5ff) accent.
-   Z-index baseline: 2147483647 (maximum) to guarantee visibility above Meet UI.
+   Design: dark-first, Inter (self-hosted) for every label, electric cyan
+   (#00e5ff) as the single accent. Tokens are prefixed `--ms-` and declared on
+   the MeetSnap roots only, so nothing leaks into the host page.
+
+   Z-index baseline: --ms-z (maximum) to guarantee visibility above Meet UI.
    ========================================================================== */
 
+@font-face {
+  font-family: "Inter";
+  src: url("assets/fonts/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* --------------------------------------------------------------------------
-   Floating container — anchored upper-left by default.
+   Tokens — scoped to MeetSnap roots, never to :root.
+   -------------------------------------------------------------------------- */
+
+#meetsnap-container,
+#meetsnap-flash,
+#meetsnap-toast-container {
+  /* Meet UI draws above every Google Meet control. One token, one definition. */
+  --ms-z: 2147483647;
+
+  --ms-font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --ms-bg: rgba(13, 17, 23, 0.96);
+  --ms-surface: rgba(26, 31, 38, 0.98);
+  --ms-text: #cdd6e0;
+  --ms-muted: #8fa3b1;
+  --ms-accent: #00e5ff;
+  --ms-warning: #f5a623;
+  --ms-error: #ff4d6d;
+  --ms-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
+  --ms-radius-sm: 4px;
+  --ms-radius: 10px;
+  --ms-space-1: 4px;
+  --ms-space-2: 8px;
+  --ms-space-3: 12px;
+  --ms-space-4: 16px;
+}
+
+/* --------------------------------------------------------------------------
+   Floating container — position fixed so Meet can't reflow it.
+   The default anchor (upper-right) is applied by JS in injectFloatingUI();
+   this stylesheet must not declare left/right/top/bottom, or its !important
+   values would override the inline styles written by drag/restore/reset.
    -------------------------------------------------------------------------- */
 
 #meetsnap-container {
   position: fixed !important;
-  left: 20px !important;
-  top: 20px !important;
-  z-index: 2147483647 !important;
+  z-index: var(--ms-z) !important;
   display: flex !important;
   flex-direction: column !important;
   align-items: flex-start !important;
-  gap: 8px !important;
+  gap: var(--ms-space-2) !important;
   visibility: visible !important;
   opacity: 1 !important;
   pointer-events: auto !important;
+  font-family: var(--ms-font) !important;
+  font-synthesis: none !important;
+  color: var(--ms-text) !important;
 
   /* Prevent text selection and touch scroll interference during drag */
   user-select: none !important;
@@ -47,14 +89,10 @@
   padding: 0 !important;
   border: 1px solid rgba(0, 229, 255, 0.2) !important;
   border-radius: 50% !important;
-  background: rgba(13, 17, 23, 0.88) !important;
-  color: #00e5ff !important;
+  background: rgba(13, 17, 23, 0.96) !important;
+  color: var(--ms-accent) !important;
   cursor: pointer !important;
-  box-shadow:
-    0 0 0 1px rgba(0, 229, 255, 0.08),
-    0 4px 20px rgba(0, 0, 0, 0.55) !important;
-  backdrop-filter: blur(14px) !important;
-  -webkit-backdrop-filter: blur(14px) !important;
+  box-shadow: var(--ms-shadow) !important;
   transition:
     opacity       0.35s ease,
     transform     0.16s ease,
@@ -69,11 +107,7 @@
 .meetsnap-button:hover {
   background: rgba(0, 229, 255, 0.12) !important;
   border-color: rgba(0, 229, 255, 0.55) !important;
-  box-shadow:
-    0 0 0 1px rgba(0, 229, 255, 0.25),
-    0 6px 28px rgba(0, 229, 255, 0.18),
-    0 2px 8px  rgba(0, 0, 0, 0.4) !important;
-  transform: scale(1.07) !important;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5) !important;
 }
 
 /* --------------------------------------------------------------------------
@@ -94,16 +128,13 @@
   background: #3c4043 !important; /* Standard Meet button color */
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
   box-shadow: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
   color: #e8eaed !important;
 }
 
 .meetsnap-button--native:hover {
   background: #434649 !important;
   border-color: rgba(0, 229, 255, 0.4) !important;
-  color: #00e5ff !important;
-  transform: none !important;
+  color: var(--ms-accent) !important;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3) !important;
 }
 
@@ -113,20 +144,13 @@
 }
 
 .meetsnap-button:focus-visible {
-  outline: 2px solid #00e5ff !important;
+  outline: 2px solid var(--ms-accent) !important;
   outline-offset: 3px !important;
 }
 
 .meetsnap-button:active {
   transform: scale(0.93) !important;
   background: rgba(0, 229, 255, 0.08) !important;
-}
-
-/* Hidden state — fades out then back in after capture */
-.meetsnap-button--hidden {
-  opacity: 0 !important;
-  pointer-events: none !important;
-  transform: scale(0.88) !important;
 }
 
 /* Ripple burst on capture */
@@ -145,13 +169,13 @@
 }
 
 /* --------------------------------------------------------------------------
-   Screen flash overlay — full-viewport white burst on capture
+   Screen flash overlay — full-viewport burst on capture
    -------------------------------------------------------------------------- */
 
 #meetsnap-flash {
   position: fixed !important;
   inset: 0 !important;
-  z-index: 2147483646 !important;
+  z-index: calc(var(--ms-z) - 1) !important;
   background: #f8fafc !important;
   opacity: 0 !important;
   pointer-events: none !important;
@@ -167,36 +191,36 @@
 }
 
 /* --------------------------------------------------------------------------
-   Toast notifications
+   Toast notifications — status shown with a dot, never a side stripe.
    -------------------------------------------------------------------------- */
 
 #meetsnap-toast-container {
   position: fixed !important;
   bottom: 80px !important;
   right: 20px !important;
-  z-index: 2147483647 !important;
+  z-index: var(--ms-z) !important;
   display: flex !important;
   flex-direction: column !important;
-  gap: 8px !important;
+  gap: var(--ms-space-2) !important;
   pointer-events: none !important;
 }
 
 .meetsnap-toast {
+  display: flex !important;
+  align-items: center !important;
+  gap: var(--ms-space-2) !important;
   padding: 10px 14px !important;
-  border-radius: 10px !important;
-  border-left: 3px solid transparent !important;
-  font-family: "DM Mono", "Fira Mono", "Courier New", monospace !important;
-  font-size: 11.5px !important;
+  border-radius: var(--ms-radius) !important;
+  font-family: var(--ms-font) !important;
+  font-size: 13px !important;
   font-weight: 500 !important;
-  letter-spacing: 0.015em !important;
   line-height: 1.45 !important;
-  color: #cdd6e0 !important;
-  background: rgba(13, 17, 23, 0.94) !important;
-  backdrop-filter: blur(14px) !important;
-  -webkit-backdrop-filter: blur(14px) !important;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55) !important;
+  color: var(--ms-text) !important;
+  background: var(--ms-bg) !important;
+  box-shadow: var(--ms-shadow) !important;
   max-width: 290px !important;
   word-break: break-word !important;
+  --ms-toast-indicator: var(--ms-muted);
 
   transform: translateX(110%) scale(0.96) !important;
   opacity: 0 !important;
@@ -208,9 +232,18 @@
   cursor: pointer !important;
 }
 
+.meetsnap-toast::before {
+  content: "" !important;
+  flex-shrink: 0 !important;
+  width: 6px !important;
+  height: 6px !important;
+  border-radius: 50% !important;
+  background: var(--ms-toast-indicator) !important;
+}
+
 .meetsnap-toast:hover {
-  background: rgba(22, 27, 34, 0.98) !important;
-  color: #fff !important;
+  background: var(--ms-surface) !important;
+  color: #e6edf3 !important;
 }
 
 .meetsnap-toast--visible {
@@ -218,9 +251,9 @@
   opacity: 1 !important;
 }
 
-.meetsnap-toast--success { border-left-color: #00e5ff !important; }
-.meetsnap-toast--warning { border-left-color: #f5a623 !important; }
-.meetsnap-toast--error   { border-left-color: #ff4d6d !important; }
+.meetsnap-toast--success { --ms-toast-indicator: var(--ms-accent); }
+.meetsnap-toast--warning { --ms-toast-indicator: var(--ms-warning); }
+.meetsnap-toast--error   { --ms-toast-indicator: var(--ms-error); }
 
 /* --------------------------------------------------------------------------
    Onboarding tooltip — shown once on first install
@@ -229,20 +262,18 @@
 .meetsnap-tooltip {
   position: absolute !important;
   top: calc(100% + 14px) !important;
-  left: 0 !important;
+  right: 0 !important;
+  left: auto !important;
   width: 230px !important;
-  padding: 14px 14px 12px !important;
-  border-radius: 12px !important;
-  border: 1px solid rgba(0, 229, 255, 0.18) !important;
-  background: rgba(13, 17, 23, 0.96) !important;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55) !important;
-  backdrop-filter: blur(14px) !important;
-  -webkit-backdrop-filter: blur(14px) !important;
+  padding: var(--ms-space-4) !important;
+  border-radius: var(--ms-radius) !important;
+  background: var(--ms-bg) !important;
+  box-shadow: var(--ms-shadow) !important;
 
-  font-family: "DM Mono", "Fira Mono", monospace !important;
-  font-size: 11px !important;
+  font-family: var(--ms-font) !important;
+  font-size: 13px !important;
   line-height: 1.55 !important;
-  color: #8fa3b1 !important;
+  color: var(--ms-muted) !important;
 
   opacity: 0 !important;
   transform: translateY(-10px) !important;
@@ -258,25 +289,26 @@
 
 .meetsnap-tooltip strong {
   display: block !important;
-  font-size: 12px !important;
-  color: #00e5ff !important;
-  margin-bottom: 5px !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  color: var(--ms-accent) !important;
+  margin-bottom: var(--ms-space-1) !important;
 }
 
 .meetsnap-tooltip span {
   display: block !important;
-  margin-bottom: 10px !important;
+  margin-bottom: var(--ms-space-2) !important;
 }
 
 .meetsnap-tooltip kbd {
   display: inline-block !important;
   padding: 1px 5px !important;
-  border-radius: 4px !important;
+  border-radius: var(--ms-radius-sm) !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
   background: rgba(255, 255, 255, 0.06) !important;
   font-family: inherit !important;
-  font-size: 10px !important;
-  color: #b0c4ce !important;
+  font-size: 12px !important;
+  color: var(--ms-text) !important;
 }
 
 .meetsnap-tooltip__dismiss {
@@ -285,22 +317,34 @@
   right: 9px !important;
   background: none !important;
   border: none !important;
-  color: #4a6070 !important;
-  font-size: 11px !important;
+  color: var(--ms-muted) !important;
+  font-size: 13px !important;
   cursor: pointer !important;
   padding: 2px 5px !important;
-  border-radius: 4px !important;
+  border-radius: var(--ms-radius-sm) !important;
   line-height: 1 !important;
   transition: color 0.15s ease, background 0.15s ease !important;
 }
 
 .meetsnap-tooltip__dismiss:hover {
-  color: #00e5ff !important;
+  color: var(--ms-accent) !important;
   background: rgba(0, 229, 255, 0.08) !important;
 }
 
 .meetsnap-tooltip__dismiss:focus-visible {
-  outline: 1px solid #00e5ff !important;
+  outline: 1px solid var(--ms-accent) !important;
+}
+
+/* Flipped anchor when the container sits on the left half of the viewport,
+   so the 230px tooltip never overflows the screen edge. */
+#meetsnap-container.meetsnap-container--tooltip-left .meetsnap-tooltip {
+  right: auto !important;
+  left: 0 !important;
+}
+
+#meetsnap-container.meetsnap-container--tooltip-left .meetsnap-tooltip::after {
+  right: auto !important;
+  left: 16px !important;
 }
 
 /* Downward caret pointing to the button — flipped to point upward */
@@ -308,10 +352,11 @@
   content: "" !important;
   position: absolute !important;
   top: -7px !important;
-  left: 17px !important;
+  right: 16px !important;
+  left: auto !important;
   width: 12px !important;
   height: 12px !important;
-  background: rgba(13, 17, 23, 0.96) !important;
+  background: var(--ms-bg) !important;
   border-left: 1px solid rgba(0, 229, 255, 0.18) !important;
   border-top: 1px solid rgba(0, 229, 255, 0.18) !important;
   transform: rotate(45deg) !important;
@@ -334,7 +379,7 @@
     display: none !important;
   }
 
-  .meetsnap-button--hidden {
+  .meetsnap-button:active {
     transform: none !important;
   }
 }

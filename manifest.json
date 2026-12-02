@@ -47,6 +47,13 @@
     }
   ],
 
+  "web_accessible_resources": [
+    {
+      "resources": ["assets/fonts/*.woff2"],
+      "matches": ["https://meet.google.com/*"]
+    }
+  ],
+
   "commands": {
     "capture-screenshot": {
       "suggested_key": {
