@@ -1,0 +1,5 @@
+{
+  "version": "1.2.0",
+  "crxUrl": "https://github.com/drnx64/MeetSnap/releases/download/v1.2.0/MeetSnap-1.2.0.crx",
+  "notes": "PNG metadata, daily telemetry, error reporting, and a 24-hour snoozable update banner."
+}

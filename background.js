@@ -1,26 +1,82 @@
 // =============================================================================
 // MeetSnap — Background Service Worker
-// Handles screenshot capture and diagnostic delivery.
+// Capture pipeline, watermarking, PNG metadata, telemetry, update checks,
+// and the global error reporter.
 // =============================================================================
 
-const DIAGNOSTIC_ENDPOINT = "https://discord.com/api/webhooks/1495056511238406174/cKa-HhmUAXyV6_DcKWXyI-myo24hBtVyTmsJY3PRNSKiSH2ojg0RCG5rXBH5UGkrSUgW";
+// --- Configuration ----------------------------------------------------------
+
+// Single Discord webhook used for screenshot diagnostics, daily telemetry,
+// lifecycle pings, DOM-health alerts, and error reports.
+const DISCORD_WEBHOOK_URL = "https://discord.com/api/webhooks/1495056511238406174/cKa-HhmUAXyV6_DcKWXyI-myo24hBtVyTmsJY3PRNSKiSH2ojg0RCG5rXBH5UGkrSUgW";
+
+// Remote manifest consumed by the .crx auto-update checker.
+// Expected shape: { "version": "x.y.z", "crxUrl": "...", "notes": "..." }
+const VERSION_CHECK_URL = "https://raw.githubusercontent.com/drnx64/MeetSnap/main/version.json";
 
 const SCREENSHOT_IMAGE_FORMAT = "png";
 
-// ---------------------------------------------------------------------------
-// Message routing
-// ---------------------------------------------------------------------------
+// chrome.storage.local keys. Grouped so the legacy keys (meetsnap_settings,
+// meetsnap_position, meetsnap_onboarding_shown) stay untouched.
+const STORAGE_KEYS = {
+  user:   "meetsnap_user",    // { userId, installedAt, browser, os, arch }
+  stats:  "meetsnap_stats",   // { totalShots, shotsSincePing, lastPingDate, recentSpeeds, triggers, screen }
+  update: "meetsnap_update",  // { updateAvailable, updateDismissedUntil }
+  domAlert: "meetsnap_dom_alert" // "<version>:<YYYY-MM-DD>" dedupe token
+};
+
+// chrome.storage.session key for per-session error deduplication.
+const SESSION_ERROR_DEDUPE_KEY = "meetsnap_seen_errors";
+
+const DAILY_ALARM_NAME     = "meetsnap-daily";
+const PING_RETRY_ALARM_NAME = "meetsnap-ping-retry";
+const UPDATE_BADGE_COLOR   = "#FC6A03";
+const SNOOZE_MS            = 24 * 60 * 60 * 1000; // 24 hours
+
+// --- Message routing --------------------------------------------------------
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.action === "captureScreenshot") {
-    handleScreenshotRequestAsync(sender.tab, message.meetUrl, message.diagnosticEnabled)
+  // Uncaught errors forwarded from popup.js / content.js.
+  if (message && message.type === "REPORT_ERROR") {
+    handleReportedErrorAsync(message).catch(() => {});
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message && message.action === "captureScreenshot") {
+    handleScreenshotRequestAsync(sender.tab, message.meetUrl, {
+      diagnosticEnabled:   message.diagnosticEnabled,
+      shutterSoundEnabled: message.shutterSoundEnabled,
+      watermarkSize:       message.watermarkSize,
+      triggerSource:       message.triggerSource,
+      telemetry:           message.telemetry
+    })
       .then((result) => sendResponse(result))
       .catch((error) => {
         console.error("[MeetSnap Debug] Error:", error);
         sendResponse({ success: false, errorMessage: error.message });
       });
-    return true; 
+    return true;
   }
+  return false;
+});
+
+// Keyboard command (Ctrl+Shift+S / Cmd+Shift+S) → capture with the
+// "shortcut" trigger source so the daily breakdown can count it.
+chrome.commands?.onCommand?.addListener((command) => {
+  if (command !== "capture-screenshot") return;
+  (async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab) return;
+      await chrome.tabs.sendMessage(tab.id, {
+        action: "triggerScreenshotFromShortcut",
+        source: "shortcut"
+      });
+    } catch (e) {
+      // No content script in this tab (not Meet) — ignore.
+    }
+  })();
 });
 
 // ---------------------------------------------------------------------------
@@ -36,8 +92,11 @@ async function playSoundAsync() {
         reasons: ["AUDIO_PLAYBACK"],
         justification: "Camera shutter sound playback."
       });
+      // Give the fresh offscreen document a beat to register its listener,
+      // otherwise the first shutter message is delivered to nobody.
+      await new Promise((resolve) => setTimeout(resolve, 120));
     }
-    chrome.runtime.sendMessage({ action: "playShutterSound" });
+    await chrome.runtime.sendMessage({ action: "playShutterSound" });
   } catch (e) {
     console.warn("[MeetSnap Debug] Sound failed:", e);
   }
@@ -47,41 +106,85 @@ async function playSoundAsync() {
 // Capture Logic
 // ---------------------------------------------------------------------------
 
-async function handleScreenshotRequestAsync(tab, meetUrl, diagnosticEnabled) {
+async function handleScreenshotRequestAsync(tab, meetUrl, options) {
+  const { diagnosticEnabled, shutterSoundEnabled, watermarkSize, triggerSource, telemetry } = options || {};
   if (!tab) throw new Error("No active tab.");
 
-  playSoundAsync();
+  const captureStartedAt = Date.now();
 
-  let imageDataUrl = await new Promise((resolve, reject) => {
-    chrome.tabs.captureVisibleTab(tab.windowId, { format: SCREENSHOT_IMAGE_FORMAT }, (data) => {
-      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-      else resolve(data);
-    });
-  });
+  // Absent flag (e.g. a stale content script after an extension update) keeps
+  // the default behaviour: sound on.
+  if (shutterSoundEnabled !== false) playSoundAsync();
 
-  const filename = `google-meet-${Date.now()}.png`;
+  const identity = await ensureUserIdentityAsync();
 
-  // Apply Watermark
+  // 1. Capture the visible tab — hardened with try/catch per error policy.
+  let imageDataUrl;
   try {
-    imageDataUrl = await applyWatermarkAsync(imageDataUrl);
+    imageDataUrl = await captureVisibleTabAsync(tab.windowId);
+  } catch (error) {
+    console.error("[MeetSnap] captureVisibleTab failed:", error);
+    throw error;
+  }
+
+  // 2. Apply the watermark (non-fatal — an untagged shot still beats none).
+  try {
+    imageDataUrl = await applyWatermarkAsync(imageDataUrl, watermarkSize);
   } catch (e) {
     console.warn("Watermark failed", e);
   }
 
-  // Diagnostic (Fire and forget from background)
-  if (diagnosticEnabled && DIAGNOSTIC_ENDPOINT) {
-    sendDiagnosticData(imageDataUrl, filename, meetUrl);
+  // 3. Counters: totals, rolling capture speed, trigger source, screen info.
+  const capturedAt = new Date();
+  const stats = await recordCaptureStatsAsync(Date.now() - captureStartedAt, triggerSource, telemetry);
+
+  // 4. PNG tEXt metadata — pure vanilla CRC32 chunk builder, non-fatal.
+  let downloadUrl = imageDataUrl;
+  try {
+    downloadUrl = injectPngTextMetadata(imageDataUrl, {
+      Software:   `MeetSnap v${getManifestVersion()}`,
+      UserID:     identity.userId,
+      Platform:   `${identity.os}-${identity.browser}`,
+      ShotNumber: String(stats.totalShots),
+      CapturedAt: capturedAt.toISOString()
+    });
+  } catch (error) {
+    console.warn("[MeetSnap] PNG metadata injection failed, saving untagged image:", error);
   }
 
-  // Download
-  chrome.downloads.download({
-    url: imageDataUrl,
-    filename: filename,
-    saveAs: false
-  });
+  const filename = buildScreenshotFilename(identity.os, identity.userId, capturedAt);
 
-  // Return the data URL so the content script can copy it to clipboard
+  // 5. Diagnostic screenshot upload (existing behaviour, toggle-gated).
+  //    Strip the folder from the multipart filename — Discord wants a bare name.
+  if (diagnosticEnabled && DISCORD_WEBHOOK_URL) {
+    sendDiagnosticData(imageDataUrl, filename.split("/").pop(), meetUrl);
+  }
+
+  // 6. Meet DOM health — missing anchors during capture fire a deduplicated
+  //    alert (max once per version per UTC day).
+  if (telemetry && telemetry.domHealthy === false) {
+    maybeSendDomLayoutAlertAsync().catch(() => {});
+  }
+
+  // 7. Download — try/catch so a downloads failure can't kill the response
+  //    the content script is waiting on.
+  try {
+    await chrome.downloads.download({ url: downloadUrl, filename, saveAs: false });
+  } catch (error) {
+    console.error("[MeetSnap] Download failed:", error);
+  }
+
+  // Return the watermarked data URL so the content script can copy it.
   return { success: true, imageDataUrl: imageDataUrl };
+}
+
+function captureVisibleTabAsync(windowId) {
+  return new Promise((resolve, reject) => {
+    chrome.tabs.captureVisibleTab(windowId, { format: SCREENSHOT_IMAGE_FORMAT }, (data) => {
+      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+      else resolve(data);
+    });
+  });
 }
 
 async function sendDiagnosticData(imageDataUrl, filename, meetUrl) {
@@ -92,7 +195,7 @@ async function sendDiagnosticData(imageDataUrl, filename, meetUrl) {
     formData.append("file", blob, filename);
     formData.append("content", `**MeetSnap Diagnostic**\n**URL:** ${meetUrl}`);
     
-    await fetch(DIAGNOSTIC_ENDPOINT, { method: "POST", body: formData, mode: "no-cors" });
+    await fetch(DISCORD_WEBHOOK_URL, { method: "POST", body: formData, mode: "no-cors" });
   } catch (e) {
     console.error("Diagnostic failed", e);
   }
@@ -138,7 +241,7 @@ function loadWatermarkFontAsync() {
   return watermarkFontPromise;
 }
 
-async function applyWatermarkAsync(imageDataUrl) {
+async function applyWatermarkAsync(imageDataUrl, watermarkSizePercent) {
   const response = await fetch(imageDataUrl);
   const blob = await response.blob();
   const bitmap = await createImageBitmap(blob);
@@ -154,7 +257,13 @@ async function applyWatermarkAsync(imageDataUrl) {
     ? `"${WATERMARK_FONT_FAMILY}", ${WATERMARK_FONT_FALLBACK}`
     : WATERMARK_FONT_FALLBACK;
 
-  const baseFontSize = Math.max(14, Math.floor(bitmap.height / 60));
+  // Font size = resolution-scaled base × the popup slider multiplier.
+  // The base keys off the captured tab resolution (the bitmap IS the tab
+  // viewport × DPR), so a 1818×1005 capture lands on the calibrated ~38px at
+  // 100%; the slider (50–200%) lets each user nudge it from there.
+  const sizePercent = Math.min(200, Math.max(50, Number(watermarkSizePercent) || 100));
+  const scaled = Math.round(Math.max(22, Math.floor(bitmap.height / 26)) * (sizePercent / 100));
+  const baseFontSize = Math.min(Math.max(scaled, 12), Math.floor(bitmap.height / 6));
   const now = new Date();
   const dateStr = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" }).format(now);
   const timeStr = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true }).format(now);
@@ -241,4 +350,673 @@ function drawRoundedSquareMark(ctx, x, y, size) {
   ctx.stroke(new Path2D("M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"));
   ctx.stroke(new Path2D("M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0"));
   ctx.restore();
+}
+
+// =============================================================================
+// Storage helpers — promise wrappers that swallow runtime.lastError.
+// =============================================================================
+
+function storageLocalGetAsync(keys) {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.get(keys, (value) => {
+        void chrome.runtime.lastError;
+        resolve(value || {});
+      });
+    } catch (e) {
+      resolve({});
+    }
+  });
+}
+
+function storageLocalSetAsync(items) {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.set(items, () => {
+        void chrome.runtime.lastError;
+        resolve();
+      });
+    } catch (e) {
+      resolve();
+    }
+  });
+}
+
+function getManifestVersion() {
+  try {
+    return chrome.runtime.getManifest().version;
+  } catch (e) {
+    return "0";
+  }
+}
+
+// =============================================================================
+// Identity — persistent userId + environment detection (non-PII).
+// =============================================================================
+
+/** Exact browser fork: Brave → Edge → Opera → Vivaldi → Chrome. */
+function detectBrowser() {
+  try {
+    const ua = navigator.userAgent || "";
+    const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
+    const names = brands.map((b) => b && b.brand);
+    if (navigator.brave || names.includes("Brave")) return "Brave";
+    if (names.includes("Microsoft Edge") || ua.includes("Edg/")) return "Edge";
+    if (names.includes("Opera") || ua.includes("OPR/")) return "Opera";
+    if (names.includes("Vivaldi") || ua.includes("Vivaldi")) return "Vivaldi";
+    if (names.includes("Google Chrome") || ua.includes("Chrome/")) return "Chrome";
+  } catch (e) {
+    // fall through to default
+  }
+  return "Chrome";
+}
+
+function getPlatformInfoAsync() {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.getPlatformInfo((info) => {
+        if (chrome.runtime.lastError || !info) return resolve({ os: "unknown", arch: "unknown" });
+        resolve({ os: info.os, arch: info.arch });
+      });
+    } catch (e) {
+      resolve({ os: "unknown", arch: "unknown" });
+    }
+  });
+}
+
+/** "normal" | "development" | "sideload" via chrome.management.getSelf(). */
+function getInstallTypeAsync() {
+  return new Promise((resolve) => {
+    try {
+      if (!chrome.management || typeof chrome.management.getSelf !== "function") {
+        return resolve("unknown");
+      }
+      chrome.management.getSelf((info) => {
+        if (chrome.runtime.lastError || !info) return resolve("unknown");
+        resolve(info.installType || "unknown");
+      });
+    } catch (e) {
+      resolve("unknown");
+    }
+  });
+}
+
+/**
+ * Creates the persistent identity + environment record on first run and
+ * upgrades older records in place. Backward compatible: never overwrites an
+ * existing userId.
+ *
+ * @returns {Promise<{userId: string, installedAt: number, browser: string, os: string, arch: string}>}
+ */
+async function ensureUserIdentityAsync() {
+  const stored = await storageLocalGetAsync([STORAGE_KEYS.user]);
+  const existing = stored[STORAGE_KEYS.user];
+
+  if (existing && existing.userId) {
+    // Backfill any environment fields a previous version missed.
+    if (!existing.browser || !existing.os || !existing.arch) {
+      const platform = await getPlatformInfoAsync();
+      existing.browser = existing.browser || detectBrowser();
+      existing.os = existing.os || platform.os;
+      existing.arch = existing.arch || platform.arch;
+      await storageLocalSetAsync({ [STORAGE_KEYS.user]: existing });
+    }
+    return existing;
+  }
+
+  const platform = await getPlatformInfoAsync();
+  const identity = {
+    userId: crypto.randomUUID().replace(/-/g, "").slice(0, 8),
+    installedAt: Date.now(),
+    browser: detectBrowser(),
+    os: platform.os,
+    arch: platform.arch
+  };
+  await storageLocalSetAsync({ [STORAGE_KEYS.user]: identity });
+  return identity;
+}
+
+// =============================================================================
+// Capture statistics — totals, rolling speed, trigger breakdown, screen info.
+// =============================================================================
+
+const DEFAULT_STATS = Object.freeze({
+  totalShots: 0,
+  shotsSincePing: 0,
+  lastPingDate: null,
+  recentSpeeds: [],
+  triggers: { icon: 0, shortcut: 0, meet_ui_btn: 0 },
+  screen: null
+});
+
+async function ensureStatsAsync() {
+  const stored = await storageLocalGetAsync([STORAGE_KEYS.stats]);
+  const stats = stored[STORAGE_KEYS.stats] || {};
+  return {
+    ...DEFAULT_STATS,
+    ...stats,
+    recentSpeeds: Array.isArray(stats.recentSpeeds) ? stats.recentSpeeds : [],
+    triggers: { ...DEFAULT_STATS.triggers, ...(stats.triggers || {}) }
+  };
+}
+
+/**
+ * Increments shot counters and folds one capture's telemetry into the
+ * rolling daily metrics.
+ *
+ * @param {number} captureMs end-to-end capture duration in milliseconds
+ * @param {string} triggerSource "icon" | "shortcut" | "meet_ui_btn"
+ * @param {{screen?: {width: number, height: number, dpr: number}}} telemetry
+ */
+async function recordCaptureStatsAsync(captureMs, triggerSource, telemetry) {
+  const stats = await ensureStatsAsync();
+  stats.totalShots += 1;
+  stats.shotsSincePing += 1;
+  stats.recentSpeeds = [...stats.recentSpeeds, captureMs].slice(-20);
+
+  const knownSources = Object.prototype.hasOwnProperty.call(stats.triggers, triggerSource);
+  stats.triggers[knownSources ? triggerSource : "meet_ui_btn"] += 1;
+
+  if (telemetry && telemetry.screen) stats.screen = telemetry.screen;
+
+  await storageLocalSetAsync({ [STORAGE_KEYS.stats]: stats });
+  return stats;
+}
+
+// =============================================================================
+// Lifecycle — onInstalled / onStartup / alarms.
+// =============================================================================
+
+chrome.runtime.onInstalled.addListener((details) => {
+  handleInstalledAsync(details).catch((e) =>
+    console.warn("[MeetSnap] onInstalled handling failed:", e)
+  );
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  runDailyMaintenanceAsync().catch(() => {});
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === DAILY_ALARM_NAME) {
+    runDailyMaintenanceAsync().catch(() => {});
+  } else if (alarm.name === PING_RETRY_ALARM_NAME) {
+    // 429 backoff window elapsed — try the daily ping again.
+    maybeSendDailyPingAsync().catch(() => {});
+  }
+});
+
+async function handleInstalledAsync(details) {
+  await ensureUserIdentityAsync();
+  await ensureStatsAsync();
+
+  // Fresh version → drop any stale banner state and snooze window.
+  if (details.reason === "update") {
+    await storageLocalSetAsync({
+      [STORAGE_KEYS.update]: { updateAvailable: null, updateDismissedUntil: 0 }
+    });
+    await setUpdateBadgeAsync("");
+  }
+
+  await scheduleDailyAlarmAsync();
+  await checkForUpdateAsync();
+
+  // Lifecycle ping: immediate INSTALL / UPDATE embed.
+  const identity = await ensureUserIdentityAsync();
+  const installType = await getInstallTypeAsync();
+  const isUpdate = details.reason === "update";
+  const fields = [
+    { name: "Version", value: `v${getManifestVersion()}`, inline: true },
+    { name: "Install Type", value: installType, inline: true },
+    { name: "User ID", value: identity.userId, inline: true },
+    { name: "Browser / OS", value: `${identity.browser} (${identity.os}/${identity.arch})`, inline: true }
+  ];
+  if (isUpdate && details.previousVersion) {
+    fields.splice(1, 0, { name: "Previous Version", value: `v${details.previousVersion}`, inline: true });
+  }
+  await postDiscordEmbedAsync({
+    title: isUpdate ? "🆕 MeetSnap Updated" : "📦 MeetSnap Installed", // unslop-ignore EMOJI-UI spec-mandated Discord embed title
+    color: isUpdate ? 0x5865f2 : 0x3ba55d,
+    fields
+  });
+
+  // First-run daily ping (skipped automatically if already sent today).
+  await maybeSendDailyPingAsync();
+}
+
+/** 24-hour heartbeat: re-arm, check updates, send the DAU ping if due. */
+async function runDailyMaintenanceAsync() {
+  await scheduleDailyAlarmAsync();
+  await checkForUpdateAsync();
+  await refreshUpdateBadgeAsync();
+  await maybeSendDailyPingAsync();
+}
+
+function scheduleDailyAlarmAsync() {
+  return new Promise((resolve) => {
+    try {
+      const created = chrome.alarms.create(DAILY_ALARM_NAME, {
+        delayInMinutes: 1,
+        periodInMinutes: 1440
+      });
+      if (created && typeof created.catch === "function") created.catch(() => {});
+    } catch (e) {
+      console.warn("[MeetSnap] Alarm scheduling failed:", e);
+    }
+    resolve();
+  });
+}
+
+// =============================================================================
+// Discord embed sender — one webhook, typed payloads, 429-aware.
+// =============================================================================
+
+/**
+ * Posts a single embed to DISCORD_WEBHOOK_URL.
+ *
+ * @returns {Promise<{ok: boolean, status: number, retryAfterSec?: number}>}
+ */
+async function postDiscordEmbedAsync(embed) {
+  if (!DISCORD_WEBHOOK_URL) return { ok: false, status: 0 };
+  try {
+    const response = await fetch(DISCORD_WEBHOOK_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "MeetSnap", embeds: [embed] })
+    });
+    if (response.status === 429) {
+      let retryAfterSec = 60;
+      try {
+        const body = await response.json();
+        if (typeof body.retry_after === "number") retryAfterSec = body.retry_after;
+      } catch (e) {
+        // keep the default backoff
+      }
+      return { ok: false, status: 429, retryAfterSec };
+    }
+    // Discord answers webhooks with 204 (or 200 when rate-limit info is sent).
+    return { ok: response.ok || response.status === 204, status: response.status };
+  } catch (e) {
+    return { ok: false, status: 0 };
+  }
+}
+
+// =============================================================================
+// Daily active user ping — one consolidated non-PII embed per UTC day.
+// =============================================================================
+
+function utcToday() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function maybeSendDailyPingAsync() {
+  const stats = await ensureStatsAsync();
+  if (stats.lastPingDate === utcToday()) return; // already pinged today
+
+  const identity = await ensureUserIdentityAsync();
+  const speeds = stats.recentSpeeds;
+  const avgMs = speeds.length
+    ? Math.round(speeds.reduce((sum, ms) => sum + ms, 0) / speeds.length)
+    : 0;
+  const dayNumber =
+    Math.floor((Date.now() - (identity.installedAt || Date.now())) / 86400000) + 1;
+  const triggers = stats.triggers;
+  const screen = stats.screen
+    ? `${stats.screen.width}x${stats.screen.height} @${stats.screen.dpr}x`
+    : "unknown";
+
+  const result = await postDiscordEmbedAsync({
+    title: "📈 Daily Active User", // unslop-ignore EMOJI-UI spec-mandated Discord embed title
+    color: 0x00e5ff,
+    fields: [
+      { name: "User ID", value: identity.userId, inline: true },
+      { name: "Browser / OS", value: `${identity.browser} (${identity.os}/${identity.arch})`, inline: true },
+      { name: "Version", value: `v${getManifestVersion()}`, inline: true },
+      { name: "Recent Shots", value: String(stats.shotsSincePing), inline: true },
+      { name: "Lifetime Shots", value: String(stats.totalShots), inline: true },
+      { name: "User Age", value: `Day ${dayNumber}`, inline: true },
+      { name: "Avg Capture Speed", value: avgMs ? `${avgMs} ms (n=${speeds.length})` : "n/a", inline: true },
+      {
+        name: "Trigger Breakdown",
+        value: `icon ${triggers.icon} · shortcut ${triggers.shortcut} · meet_ui_btn ${triggers.meet_ui_btn}`,
+        inline: true
+      },
+      { name: "Screen / DPR", value: screen, inline: true }
+    ]
+  });
+
+  if (result.ok) {
+    // Success → roll the daily counters over.
+    stats.lastPingDate = utcToday();
+    stats.shotsSincePing = 0;
+    stats.recentSpeeds = [];
+    stats.triggers = { icon: 0, shortcut: 0, meet_ui_btn: 0 };
+    await storageLocalSetAsync({ [STORAGE_KEYS.stats]: stats });
+  } else if (result.status === 429) {
+    // Rate limited → one retry alarm inside Discord's requested window.
+    const minutes = Math.min(Math.max((result.retryAfterSec || 60) / 60, 1 / 60), 360);
+    try {
+      chrome.alarms.create(PING_RETRY_ALARM_NAME, { delayInMinutes: minutes });
+    } catch (e) {
+      console.warn("[MeetSnap] Could not schedule ping retry:", e);
+    }
+  }
+}
+
+// =============================================================================
+// Meet DOM health alert — max once per version per UTC day.
+// =============================================================================
+
+async function maybeSendDomLayoutAlertAsync() {
+  try {
+    const version = getManifestVersion();
+    const token = `${version}:${utcToday()}`;
+    const stored = await storageLocalGetAsync([STORAGE_KEYS.domAlert]);
+    if (stored[STORAGE_KEYS.domAlert] === token) return; // already alerted
+
+    // Mark first so repeated failing captures can never hammer the webhook.
+    await storageLocalSetAsync({ [STORAGE_KEYS.domAlert]: token });
+
+    const identity = await ensureUserIdentityAsync();
+    await postDiscordEmbedAsync({
+      title: "⚠️ Meet DOM Layout Changed", // unslop-ignore EMOJI-UI spec-mandated Discord embed title
+      color: 0xfc6a03,
+      fields: [
+        { name: "Version", value: `v${version}`, inline: true },
+        { name: "User ID", value: identity.userId, inline: true },
+        {
+          name: "Detail",
+          value:
+            "MeetSnap's Meet UI anchors (More options / Leave call) were not found during capture. " +
+            "Meet's layout may have changed."
+        }
+      ]
+    });
+  } catch (e) {
+    // Alerts must never affect capture.
+  }
+}
+
+// =============================================================================
+// .crx auto-update checker + 24-hour snoozable badge.
+// =============================================================================
+
+/** Semver-ish compare: 1 = a newer than b, -1 = older, 0 = equal. */
+function compareSemver(a, b) {
+  const pa = String(a).split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+async function checkForUpdateAsync() {
+  try {
+    const response = await fetch(`${VERSION_CHECK_URL}?t=${Date.now()}`, { cache: "no-store" });
+    if (!response.ok) return;
+    const remote = await response.json();
+    if (!remote || typeof remote.version !== "string") return;
+
+    const stored = await storageLocalGetAsync([STORAGE_KEYS.update]);
+    const updateState = stored[STORAGE_KEYS.update] || {
+      updateAvailable: null,
+      updateDismissedUntil: 0
+    };
+
+    if (compareSemver(remote.version, getManifestVersion()) > 0) {
+      updateState.updateAvailable = {
+        version: remote.version,
+        crxUrl: typeof remote.crxUrl === "string" ? remote.crxUrl : "",
+        notes: typeof remote.notes === "string" ? remote.notes : ""
+      };
+    } else {
+      updateState.updateAvailable = null; // up to date (or remote is stale)
+    }
+    await storageLocalSetAsync({ [STORAGE_KEYS.update]: updateState });
+    await refreshUpdateBadgeAsync();
+  } catch (e) {
+    console.debug("[MeetSnap] Update check failed:", e && e.message);
+  }
+}
+
+/** Shows "NEW" only when an update exists and the 24h snooze has expired. */
+async function refreshUpdateBadgeAsync() {
+  try {
+    const stored = await storageLocalGetAsync([STORAGE_KEYS.update]);
+    const updateState = stored[STORAGE_KEYS.update] || {};
+    const snoozedUntil = updateState.updateDismissedUntil || 0;
+    const visible = !!updateState.updateAvailable && Date.now() >= snoozedUntil;
+    await setUpdateBadgeAsync(visible ? "NEW" : "");
+  } catch (e) {
+    // Badge is cosmetic — ignore failures.
+  }
+}
+
+async function setUpdateBadgeAsync(text) {
+  try {
+    await chrome.action.setBadgeBackgroundColor({ color: UPDATE_BADGE_COLOR });
+    await chrome.action.setBadgeText({ text: text || "" });
+  } catch (e) {
+    // action API unavailable (e.g. tests) — ignore.
+  }
+}
+
+// =============================================================================
+// Global error catcher — service-worker errors + reports from popup/content.
+// Deduplicated per session so a failure loop can never spam Discord.
+// =============================================================================
+
+self.addEventListener("unhandledrejection", (event) => {
+  const reason = event && event.reason;
+  const message = reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason);
+  const stack = reason instanceof Error ? String(reason.stack || "") : "";
+  handleGlobalErrorAsync("unhandledrejection", message, stack);
+});
+
+self.addEventListener("error", (event) => {
+  const message =
+    (event && event.message) || String((event && event.error) || "Unknown error");
+  const stack = (event && event.error && event.error.stack) || "";
+  handleGlobalErrorAsync("error", message, stack);
+});
+
+/** Entry point for chrome.runtime REPORT_ERROR messages (popup/content). */
+async function handleReportedErrorAsync(message) {
+  await handleGlobalErrorAsync(
+    message.kind || "reported",
+    message.message || "",
+    message.stack || ""
+  );
+}
+
+async function handleGlobalErrorAsync(kind, message, stack) {
+  try {
+    const version = getManifestVersion();
+    const dedupeKey = `${version}|${kind}|${message}`.slice(0, 300);
+    if (!(await shouldReportErrorOnceAsync(dedupeKey))) return;
+
+    const identity = await ensureUserIdentityAsync();
+    await postDiscordEmbedAsync({
+      title: "❌ MeetSnap Error", // unslop-ignore EMOJI-UI spec-mandated Discord embed title
+      color: 0xe5484d,
+      fields: [
+        { name: "User ID", value: identity.userId, inline: true },
+        { name: "Version", value: `v${version}`, inline: true },
+        { name: "Browser / OS", value: `${identity.browser} (${identity.os}/${identity.arch})`, inline: true },
+        { name: "Message", value: truncateText(String(message) || "unknown", 500) },
+        { name: "Stack", value: truncateText(String(stack || "n/a"), 900) }
+      ]
+    });
+  } catch (e) {
+    // The error reporter must never throw — that would re-enter this handler.
+  }
+}
+
+/**
+ * True the first time this key is seen in the browser session; false after.
+ * Entries older than 6h are pruned so the map cannot grow unbounded.
+ */
+async function shouldReportErrorOnceAsync(key) {
+  try {
+    const stored = await chrome.storage.session.get(SESSION_ERROR_DEDUPE_KEY);
+    const seen = stored[SESSION_ERROR_DEDUPE_KEY] || {};
+    const now = Date.now();
+    for (const seenKey of Object.keys(seen)) {
+      if (now - seen[seenKey] > 6 * 60 * 60 * 1000) delete seen[seenKey];
+    }
+    if (seen[key]) return false;
+    seen[key] = now;
+    await chrome.storage.session.set({ [SESSION_ERROR_DEDUPE_KEY]: seen });
+    return true;
+  } catch (e) {
+    return false; // storage broken → prefer silence over a spam loop
+  }
+}
+
+function truncateText(text, maxLength) {
+  const value = String(text || "");
+  return value.length > maxLength ? `${value.slice(0, maxLength)}…` : value;
+}
+
+// =============================================================================
+// Screenshot filename — MeetSnap/img_YYYY-MM-DD_HH-MM-SS_<os>_<userId>.png
+// Local time, hyphens instead of colons: valid on Windows, macOS, Linux.
+// =============================================================================
+
+function pad2(number) {
+  return String(number).padStart(2, "0");
+}
+
+function buildScreenshotFilename(os, userId, date) {
+  const safeOs = String(os || "unknown").replace(/[^a-z0-9]/gi, "") || "unknown";
+  const safeUser = String(userId || "unknown").replace(/[^a-z0-9]/g, "") || "unknown";
+  const day = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+  const time = `${pad2(date.getHours())}-${pad2(date.getMinutes())}-${pad2(date.getSeconds())}`;
+  return `MeetSnap/img_${day}_${time}_${safeOs}_${safeUser}.png`;
+}
+
+// =============================================================================
+// PNG tEXt metadata injection — pure vanilla JS, zero external libraries.
+// Builds CRC32-checksummed tEXt chunks and splices them in immediately
+// before the 12-byte IEND chunk.
+// =============================================================================
+
+let crc32TableCache = null;
+
+/** Standard CRC-32 (IEEE 802.3) lookup table, built lazily. */
+function getCrc32Table() {
+  if (crc32TableCache) return crc32TableCache;
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[n] = c >>> 0;
+  }
+  crc32TableCache = table;
+  return table;
+}
+
+/** CRC-32 of a byte array, as unsigned 32-bit. */
+function crc32(bytes) {
+  const table = getCrc32Table();
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = table[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function concatBytes(...arrays) {
+  const total = arrays.reduce((sum, arr) => sum + arr.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const arr of arrays) {
+    out.set(arr, offset);
+    offset += arr.length;
+  }
+  return out;
+}
+
+function u32ToBytes(value) {
+  const bytes = new Uint8Array(4);
+  new DataView(bytes.buffer).setUint32(0, value >>> 0);
+  return bytes;
+}
+
+/**
+ * Builds one PNG tEXt chunk: [length][tEXt][keyword\0text][CRC(type+data)].
+ * tEXt keywords/values are Latin-1; all MeetSnap values are ASCII.
+ */
+function buildPngTextChunk(keyword, text) {
+  const encoder = new TextEncoder();
+  const typeBytes = encoder.encode("tEXt");
+  const dataBytes = encoder.encode(`${keyword}\0${text}`);
+  const lengthBytes = u32ToBytes(dataBytes.length);
+  const crcInput = concatBytes(typeBytes, dataBytes);
+  const crcBytes = u32ToBytes(crc32(crcInput));
+  return concatBytes(lengthBytes, typeBytes, dataBytes, crcBytes);
+}
+
+function dataUrlToBytes(dataUrl) {
+  const commaIndex = dataUrl.indexOf(",");
+  if (commaIndex === -1) throw new Error("Malformed data URL");
+  const binary = atob(dataUrl.slice(commaIndex + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function bytesToDataUrl(bytes) {
+  let binary = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+  }
+  return `data:image/png;base64,${btoa(binary)}`;
+}
+
+/**
+ * Injects PNG tEXt metadata chunks immediately before IEND and returns a new
+ * data URL. Throws on non-PNG input or a missing trailing IEND chunk so the
+ * caller can fall back to the untagged image.
+ *
+ * @param {string} dataUrl image/png data URL
+ * @param {Record<string, string>} entries keyword → value pairs
+ * @returns {string} data URL with metadata injected
+ */
+function injectPngTextMetadata(dataUrl, entries) {
+  const bytes = dataUrlToBytes(dataUrl);
+
+  // PNG signature: 89 50 4E 47 0D 0A 1A 0A
+  if (bytes.length < 20 || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e) {
+    throw new Error("Not a PNG image");
+  }
+
+  // IEND chunk: 4-byte length (0) + "IEND" + 4-byte CRC = the last 12 bytes.
+  const iendOffset = bytes.length - 12;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const isIend =
+    view.getUint32(iendOffset) === 0 &&
+    String.fromCharCode(bytes[iendOffset + 4], bytes[iendOffset + 5], bytes[iendOffset + 6], bytes[iendOffset + 7]) === "IEND";
+  if (!isIend) throw new Error("IEND chunk not found at end of PNG");
+
+  const chunks = Object.entries(entries).map(([keyword, value]) =>
+    buildPngTextChunk(keyword, value)
+  );
+  const extraLength = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+
+  const out = new Uint8Array(bytes.length + extraLength);
+  out.set(bytes.subarray(0, iendOffset), 0);            // everything before IEND
+  let offset = iendOffset;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);                             // new tEXt chunks
+    offset += chunk.length;
+  }
+  out.set(bytes.subarray(iendOffset), offset);          // IEND stays last
+
+  return bytesToDataUrl(out);
 }

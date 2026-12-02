@@ -27,11 +27,69 @@ const toggleVisualFlash       = document.getElementById("toggle-visual-flash");
 const toggleAutoTiled         = document.getElementById("toggle-auto-tiled");
 const toggleDiagnostic        = document.getElementById("toggle-diagnostic");
 
+const watermarkSizeSlider     = document.getElementById("slider-watermark-size");
+const watermarkSizeValue      = document.getElementById("watermark-size-value");
+
+const privacyPanelElement     = document.getElementById("privacy-panel");
+const openPrivacyButton       = document.getElementById("open-privacy");
+const backPrivacyButton       = document.getElementById("btn-back-privacy");
+
+const updateBannerElement     = document.getElementById("update-banner");
+const updateBannerVersion     = document.getElementById("update-banner-version");
+const updateNowButton         = document.getElementById("btn-update-now");
+const updateDismissButton     = document.getElementById("btn-update-dismiss");
+const updateBannerHelper      = document.getElementById("update-banner-helper");
+
+// Mirrors the last rendered Meet status so the privacy sub-page knows which
+// panel to restore when its back button is pressed.
+let activeTabIsMeet = false;
+
+// ---------------------------------------------------------------------------
+// Global error forwarding — uncaught popup errors go to background.js, which
+// deduplicates per session before alerting Discord.
+// ---------------------------------------------------------------------------
+
+window.addEventListener("error", (event) => {
+  try {
+    const message = String((event && event.message) || "");
+    const stack = String((event && event.error && event.error.stack) || "");
+    reportPopupError("error", message, stack);
+  } catch (e) {}
+});
+
+window.addEventListener("unhandledrejection", (event) => {
+  try {
+    const reason = event.reason;
+    const message =
+      reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason);
+    const stack = reason instanceof Error ? String(reason.stack || "") : "";
+    reportPopupError("unhandledrejection", message, stack);
+  } catch (e) {}
+});
+
+function reportPopupError(kind, messageOrError, stack) {
+  try {
+    let message = "";
+    let trace = stack || "";
+    if (messageOrError instanceof Error) {
+      message = `${messageOrError.name}: ${messageOrError.message}`;
+      trace = String(messageOrError.stack || trace);
+    } else {
+      message = String(messageOrError || "");
+    }
+    chrome.runtime.sendMessage(
+      { type: "REPORT_ERROR", kind, message: message.slice(0, 1500), stack: trace.slice(0, 4000) },
+      () => void chrome.runtime.lastError // response ignored on purpose
+    );
+  } catch (e) {}
+}
+
 // ---------------------------------------------------------------------------
 // Popup initialisation
 // ---------------------------------------------------------------------------
 
 initializePopupAsync();
+initUpdateBannerAsync();
 
 async function initializePopupAsync() {
   const [activeTab, savedSettings] = await Promise.all([
@@ -51,6 +109,7 @@ async function initializePopupAsync() {
   }
 
   registerSessionCountListener();
+  registerPrivacyNavigation();
 }
 
 // ---------------------------------------------------------------------------
@@ -89,7 +148,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   shutterSoundEnabled: true,
   visualFlashEnabled:  true,
   autoTiledEnabled:    true,
-  diagnosticEnabled:   true
+  diagnosticEnabled:   true,
+  watermarkSize:       100 // percent multiplier on the resolution-scaled size
 });
 
 async function loadSavedSettingsAsync() {
@@ -112,6 +172,7 @@ async function persistSettingsAsync(settings) {
 // ---------------------------------------------------------------------------
 
 function renderMeetStatus(isOnMeetPage) {
+  activeTabIsMeet = isOnMeetPage;
   if (isOnMeetPage) {
     statusBadgeElement.className  = "status-badge status-badge--active";
     statusLabelElement.textContent = "Google Meet detected";
@@ -137,6 +198,8 @@ function applySettingsToToggles(settings) {
   toggleVisualFlash.checked   = settings.visualFlashEnabled;
   toggleAutoTiled.checked      = settings.autoTiledEnabled;
   toggleDiagnostic.checked    = settings.diagnosticEnabled;
+  watermarkSizeSlider.value     = String(settings.watermarkSize);
+  watermarkSizeValue.textContent = `${settings.watermarkSize}%`;
 }
 
 function updatePrivacyNoticeVisibility(isDiagnosticEnabled) {
@@ -144,6 +207,90 @@ function updatePrivacyNoticeVisibility(isDiagnosticEnabled) {
     privacyNoticeElement.classList.remove("hidden");
   } else {
     privacyNoticeElement.classList.add("hidden");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Privacy sub-page — the diagnostic toggle lives one level deep on purpose.
+// ---------------------------------------------------------------------------
+
+function registerPrivacyNavigation() {
+  openPrivacyButton.addEventListener("click", showPrivacyPanel);
+  backPrivacyButton.addEventListener("click", closePrivacyPanel);
+}
+
+function showPrivacyPanel() {
+  activePanelElement.classList.add("hidden");
+  inactivePanelElement.classList.add("hidden");
+  privacyPanelElement.classList.remove("hidden");
+}
+
+function closePrivacyPanel() {
+  privacyPanelElement.classList.add("hidden");
+  if (activeTabIsMeet) {
+    activePanelElement.classList.remove("hidden");
+  } else {
+    inactivePanelElement.classList.remove("hidden");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Update banner — 24-hour snoozable .crx update prompt.
+// Rendered only when background.js stored a newer remote version AND the
+// dismiss window has expired.
+// ---------------------------------------------------------------------------
+
+const UPDATE_SNOOZE_MS = 24 * 60 * 60 * 1000;
+
+async function initUpdateBannerAsync() {
+  try {
+    const stored = await new Promise((resolve) => {
+      chrome.storage.local.get("meetsnap_update", (value) => {
+        void chrome.runtime.lastError;
+        resolve(value || {});
+      });
+    });
+
+    const state = stored.meetsnap_update;
+    if (!state || !state.updateAvailable || typeof state.updateAvailable.version !== "string") {
+      return; // no update available
+    }
+    if (Date.now() < (state.updateDismissedUntil || 0)) {
+      return; // snoozed for the next 24 hours
+    }
+
+    const remote = state.updateAvailable;
+    updateBannerVersion.textContent = `v${remote.version}`;
+    updateNowButton.textContent = `Update v${remote.version}`;
+    updateBannerElement.classList.remove("hidden");
+
+    updateNowButton.addEventListener("click", async () => {
+      try {
+        if (remote.crxUrl) {
+          await chrome.downloads.download({ url: remote.crxUrl, saveAs: false });
+        }
+        await chrome.tabs.create({ url: "chrome://extensions" });
+        // Inline helper: explain the manual unpacked-install step.
+        updateBannerHelper.classList.remove("hidden");
+      } catch (e) {
+        reportPopupError("update-download", e);
+      }
+    });
+
+    updateDismissButton.addEventListener("click", async () => {
+      try {
+        await chrome.storage.local.set({
+          meetsnap_update: { ...state, updateDismissedUntil: Date.now() + UPDATE_SNOOZE_MS }
+        });
+        // Hide the toolbar badge too — it returns once the snooze expires.
+        await chrome.action.setBadgeText({ text: "" });
+        updateBannerElement.classList.add("hidden");
+      } catch (e) {
+        reportPopupError("update-dismiss", e);
+      }
+    });
+  } catch (e) {
+    reportPopupError("update-banner-init", e);
   }
 }
 
@@ -169,6 +316,12 @@ function registerActiveTabEventListeners(meetTabId) {
   toggleVisualFlash.addEventListener("change",  () => handleToggleChange(meetTabId));
   toggleAutoTiled.addEventListener("change",    () => handleToggleChange(meetTabId));
   toggleDiagnostic.addEventListener("change",   () => handleToggleChange(meetTabId));
+
+  // Watermark size slider — live percent readout while dragging, persist on release.
+  watermarkSizeSlider.addEventListener("input", () => {
+    watermarkSizeValue.textContent = `${watermarkSizeSlider.value}%`;
+  });
+  watermarkSizeSlider.addEventListener("change", () => handleToggleChange(meetTabId));
 }
 
 /**
@@ -183,7 +336,8 @@ async function handleToggleChange(meetTabId) {
     shutterSoundEnabled: toggleShutterSound.checked,
     visualFlashEnabled:  toggleVisualFlash.checked,
     autoTiledEnabled:    toggleAutoTiled.checked,
-    diagnosticEnabled:   toggleDiagnostic.checked
+    diagnosticEnabled:   toggleDiagnostic.checked,
+    watermarkSize:       parseInt(watermarkSizeSlider.value, 10) || 100
   };
 
   updatePrivacyNoticeVisibility(updatedSettings.diagnosticEnabled);
@@ -203,7 +357,11 @@ async function triggerCaptureOnTabAsync(meetTabId) {
   captureButtonElement.disabled = true;
 
   try {
-    await sendMessageToTabAsync(meetTabId, { action: "triggerScreenshotFromShortcut" });
+    // "icon" — this capture was triggered from the toolbar popup.
+    await sendMessageToTabAsync(meetTabId, {
+      action: "triggerScreenshotFromShortcut",
+      source: "icon"
+    });
   } finally {
     // Re-enable after a brief delay to prevent accidental double-clicks.
     setTimeout(() => {

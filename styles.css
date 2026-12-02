@@ -172,12 +172,14 @@
    Screen flash overlay — full-viewport burst on capture
    -------------------------------------------------------------------------- */
 
+/* NOTE: opacity must stay !important-free — an !important declaration on the
+   element beats the keyframes below and the flash would never be visible. */
 #meetsnap-flash {
   position: fixed !important;
   inset: 0 !important;
   z-index: calc(var(--ms-z) - 1) !important;
   background: #f8fafc !important;
-  opacity: 0 !important;
+  opacity: 0;
   pointer-events: none !important;
 }
 
@@ -191,16 +193,20 @@
 }
 
 /* --------------------------------------------------------------------------
-   Toast notifications — status shown with a dot, never a side stripe.
+   Toast notifications — top centre, Inter, no stripe and no dot.
    -------------------------------------------------------------------------- */
 
 #meetsnap-toast-container {
   position: fixed !important;
-  bottom: 80px !important;
-  right: 20px !important;
+  top: 24px !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: translateX(-50%) !important;
   z-index: var(--ms-z) !important;
   display: flex !important;
   flex-direction: column !important;
+  align-items: center !important;
   gap: var(--ms-space-2) !important;
   pointer-events: none !important;
 }
@@ -220,9 +226,8 @@
   box-shadow: var(--ms-shadow) !important;
   max-width: 290px !important;
   word-break: break-word !important;
-  --ms-toast-indicator: var(--ms-muted);
 
-  transform: translateX(110%) scale(0.96) !important;
+  transform: translateY(-18px) scale(0.96) !important;
   opacity: 0 !important;
   transition:
     transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1),
@@ -232,28 +237,15 @@
   cursor: pointer !important;
 }
 
-.meetsnap-toast::before {
-  content: "" !important;
-  flex-shrink: 0 !important;
-  width: 6px !important;
-  height: 6px !important;
-  border-radius: 50% !important;
-  background: var(--ms-toast-indicator) !important;
-}
-
 .meetsnap-toast:hover {
   background: var(--ms-surface) !important;
   color: #e6edf3 !important;
 }
 
 .meetsnap-toast--visible {
-  transform: translateX(0) scale(1) !important;
+  transform: translateY(0) scale(1) !important;
   opacity: 1 !important;
 }
-
-.meetsnap-toast--success { --ms-toast-indicator: var(--ms-accent); }
-.meetsnap-toast--warning { --ms-toast-indicator: var(--ms-warning); }
-.meetsnap-toast--error   { --ms-toast-indicator: var(--ms-error); }
 
 /* --------------------------------------------------------------------------
    Onboarding tooltip — shown once on first install
