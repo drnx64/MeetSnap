@@ -11,6 +11,10 @@ chrome.runtime.onMessage.addListener((message) => {
 
 /**
  * Plays a clean camera-like beep using Web Audio API.
+ *
+ * Offscreen documents get no user activation, so the AudioContext starts
+ * suspended — without resume() the scheduled notes never sound and the
+ * whole beep is silently dropped.
  */
 function playBeep() {
   try {
@@ -30,8 +34,11 @@ function playBeep() {
 
     osc.start();
     osc.stop(ctx.currentTime + 0.1);
-    
-    setTimeout(() => ctx.close(), 200);
+
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+    setTimeout(() => { try { ctx.close(); } catch (e) {} }, 600);
   } catch (e) {
     console.warn("Audio failed", e);
   }

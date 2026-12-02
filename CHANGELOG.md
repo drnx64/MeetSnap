@@ -2,6 +2,27 @@
 
 ---
 
+## [ v0.2.0 ]
+
+**⬩ whats new**
+
+- telemetry, png metadata, error reporting, update banner, and ui fixes
+- fix invisible capture flash: !important opacity on #meetsnap-flash beat
+- fix shutter sound: resume the suspended offscreen audiocontext, settle
+- toasts move to top centre (inter, no dot/stripe); inject inter with an
+- popup: diagnostic toggle moved behind a privacy sub-page, concise
+- watermark: enlarged resolution-scaled date/time plus a popup size
+- persistent 8-char userid + browser/os/arch/installtype detection with
+- pure-js crc32 png text injection (software, userid, platform,
+- daily dau ping via chrome.alarms (1440 min, 429 retry_after backoff)
+- content capture telemetry: domhealthy/tilecount/isscreensharing plus a
+- global error catcher (service worker, popup, content) with
+- daily .crx update check (version.json) with new badge and a 24-hour
+- wire the declared ctrl+shift+s command (it had no listener) and tag
+- fix .gitignore encoding: utf-16 broke git ignore rules entirely
+
+---
+
 ## [ v0.1.7a ]
 
 ---

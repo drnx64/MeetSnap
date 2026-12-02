@@ -8,6 +8,11 @@ const SNAP_EDGE_THRESHOLD_PX = 80;
 const SNAP_EDGE_MARGIN_PX = 20;
 const ONBOARDING_AUTO_DISMISS_MS = 9000;
 
+// Meet UI anchors that native injection and DOM-health telemetry depend on.
+// When these disappear, Meet's layout has changed under us.
+const MEET_UI_ANCHOR_SELECTOR =
+  '[aria-label="More options"], [data-tooltip*="More options"], [aria-label="Leave call"]';
+
 const STORAGE_KEY_SETTINGS         = "meetsnap_settings";
 const STORAGE_KEY_POSITION         = "meetsnap_position";
 const STORAGE_KEY_ONBOARDING_SHOWN = "meetsnap_onboarding_shown";
@@ -17,7 +22,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   shutterSoundEnabled: true,
   visualFlashEnabled: true,
   autoTiledEnabled:    true,
-  diagnosticEnabled:   true
+  diagnosticEnabled:   true,
+  watermarkSize:       100 // percent multiplier on the resolution-scaled font
 });
 
 let currentSettings = { ...DEFAULT_SETTINGS };
@@ -49,6 +55,7 @@ async function initializeMeetSnapAsync() {
     if (!document.body || sessionState.isInitialized) return false;
     
     try {
+      injectContentFontFace();
       injectFlashOverlay();
       injectToastContainer();
       
@@ -101,6 +108,7 @@ async function initializeMeetSnapAsync() {
     await loadSettingsAsync();
     registerMessageListener();
     registerDragHandlers();
+    forwardPageErrors();
     showOnboardingTooltipIfFirstRunAsync();
   } catch (error) {
     console.error("MeetSnap: Context setup failed:", error);
@@ -152,6 +160,27 @@ function injectFlashOverlay() {
   document.body.appendChild(flashOverlay);
 }
 
+/**
+ * The manifest CSS @font-face uses a relative URL, which resolves against
+ * meet.google.com (404) — re-register Inter with an absolute extension URL so
+ * toasts and buttons actually render in Inter. Fonts are exposed through
+ * web_accessible_resources.
+ */
+function injectContentFontFace() {
+  if (document.getElementById("meetsnap-font-face")) return;
+  try {
+    const style = document.createElement("style");
+    style.id = "meetsnap-font-face";
+    style.textContent =
+      '@font-face{font-family:"Inter";' +
+      `src:url("${chrome.runtime.getURL("assets/fonts/inter-latin-wght-normal.woff2")}") format("woff2");` +
+      "font-weight:100 900;font-style:normal;font-display:swap;}";
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) {
+    // Extension context gone — system font fallback is fine.
+  }
+}
+
 function injectToastContainer() {
   if (document.getElementById("meetsnap-toast-container")) return;
   toastContainer = document.createElement("div");
@@ -166,7 +195,7 @@ function injectIntoMeetUI() {
   if (document.getElementById("meetsnap-native-button")) return true;
 
   // Search for the Meet control bar's "More options" button or "Leave call" button as anchors
-  const anchorBtn = document.querySelector('[aria-label="More options"], [data-tooltip*="More options"], [aria-label="Leave call"]');
+  const anchorBtn = document.querySelector(MEET_UI_ANCHOR_SELECTOR);
   if (!anchorBtn) return false;
 
   // Find the container that holds the circular control buttons
@@ -241,7 +270,7 @@ async function handleScreenshotButtonClick(event) {
   await triggerScreenshotAsync();
 }
 
-async function triggerScreenshotAsync() {
+async function triggerScreenshotAsync(triggerSource = "meet_ui_btn") {
   recordScreenshotTimestamp();
 
   if (!isContextValid()) {
@@ -267,7 +296,11 @@ async function triggerScreenshotAsync() {
     result = await chrome.runtime.sendMessage({
       action:         "captureScreenshot",
       meetUrl:        window.location.href,
-      diagnosticEnabled: currentSettings.diagnosticEnabled
+      shutterSoundEnabled: currentSettings.shutterSoundEnabled,
+      diagnosticEnabled: currentSettings.diagnosticEnabled,
+      watermarkSize:  currentSettings.watermarkSize,
+      triggerSource:  triggerSource,
+      telemetry:      collectCaptureTelemetry()
     });
   } catch (error) {
     requestFailed = true;
@@ -306,6 +339,56 @@ async function triggerScreenshotAsync() {
     const errorMsg = result ? result.errorMessage : "Capture blocked.";
     showToast(errorMsg, "error");
   }
+}
+
+/**
+ * Lightweight, non-PII capture signals for the daily telemetry ping.
+ * Never reads meeting titles, participant names, chat, or URLs.
+ *
+ * - domHealthy: do MeetSnap's Meet UI anchors still exist?
+ * - tileCount: how many visible <video> elements (1-on-1 vs grid usage).
+ * - isScreenSharing: is a presentation/screen-share surface active?
+ */
+function collectCaptureTelemetry() {
+  const telemetry = { domHealthy: false, tileCount: 0, isScreenSharing: false, screen: null };
+  try {
+    // Same anchor set native injection depends on.
+    telemetry.domHealthy = !!document.querySelector(MEET_UI_ANCHOR_SELECTOR);
+
+    const videos = Array.from(document.querySelectorAll("video"));
+    const visibleVideos = videos.filter((video) => {
+      try {
+        const rect = video.getBoundingClientRect();
+        if (rect.width < 4 || rect.height < 4) return false;
+        if (rect.bottom < 0 || rect.right < 0 || rect.top > window.innerHeight || rect.left > window.innerWidth) {
+          return false;
+        }
+        return !!(video.videoWidth || video.srcObject); // actually has frames
+      } catch (e) {
+        return false;
+      }
+    });
+    telemetry.tileCount = visibleVideos.length;
+
+    // Screen share: Meet shows a fixed "You are presenting" / "Stop
+    // presenting" affordance while presenting. Match only those phrases so the
+    // regular "Present now" control-bar button never counts.
+    const presentingPhrases = /you are presenting|stop presenting/i;
+    telemetry.isScreenSharing =
+      presentingPhrases.test(document.body ? document.body.innerText.slice(0, 4000) : "") ||
+      visibleVideos.some((video) =>
+        presentingPhrases.test(`${video.getAttribute("aria-label") || ""} ${video.title || ""}`)
+      );
+
+    telemetry.screen = {
+      width: (window.screen && window.screen.width) || 0,
+      height: (window.screen && window.screen.height) || 0,
+      dpr: window.devicePixelRatio || 1
+    };
+  } catch (e) {
+    // Telemetry must never break capture.
+  }
+  return telemetry;
 }
 
 async function ensureTiledLayoutAsync() {
@@ -631,7 +714,7 @@ function registerMessageListener() {
     chrome.runtime.onMessage.addListener((message) => {
       try {
         if (message.action === "triggerScreenshotFromShortcut") {
-          if (!isRateLimited()) triggerScreenshotAsync();
+          if (!isRateLimited()) triggerScreenshotAsync(message.source || "shortcut");
         }
         if (message.action === "resetButtonPosition") resetButtonToDefaultPosition();
         if (message.action === "updateSettings") {
@@ -640,6 +723,51 @@ function registerMessageListener() {
         if (message.action === "requestSessionCount") broadcastSessionCountAsync(sessionState.screenshotCount);
       } catch (e) {}
     });
+  } catch (e) {}
+}
+
+// ---------------------------------------------------------------------------
+// Global error forwarding — uncaught errors in this content script are
+// reported to background.js (which deduplicates before alerting Discord).
+// Meet's own page errors are filtered out by stack/message match.
+// ---------------------------------------------------------------------------
+
+function forwardPageErrors() {
+  const looksLikeOurs = (text) => /meetsnap|content\.js|chrome-extension:/i.test(text || "");
+
+  window.addEventListener("error", (event) => {
+    try {
+      const message = String((event && event.message) || "");
+      const stack = String((event && event.error && event.error.stack) || "");
+      if (!looksLikeOurs(`${message} ${stack}`)) return;
+      reportErrorToBackground("error", message, stack);
+    } catch (e) {}
+  });
+
+  window.addEventListener("unhandledrejection", (event) => {
+    try {
+      const reason = event.reason;
+      const message =
+        reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason);
+      const stack = reason instanceof Error ? String(reason.stack || "") : "";
+      if (!looksLikeOurs(`${message} ${stack}`)) return;
+      reportErrorToBackground("unhandledrejection", message, stack);
+    } catch (e) {}
+  });
+}
+
+function reportErrorToBackground(kind, message, stack) {
+  try {
+    if (!isContextValid()) return;
+    chrome.runtime.sendMessage(
+      {
+        type: "REPORT_ERROR",
+        kind,
+        message: String(message).slice(0, 1500),
+        stack: String(stack).slice(0, 4000)
+      },
+      () => void chrome.runtime.lastError // response ignored on purpose
+    );
   } catch (e) {}
 }
 

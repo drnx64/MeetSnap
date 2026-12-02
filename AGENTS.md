@@ -28,7 +28,7 @@ There is no lint, typecheck, test suite, or build pipeline. Changes are validate
 
 ### Settings storage
 
-Uses `chrome.storage.local` with keys: `meetsnap_settings`, `meetsnap_position`, `meetsnap_onboarding_shown`.
+Uses `chrome.storage.local` with keys: `meetsnap_settings`, `meetsnap_position`, `meetsnap_onboarding_shown`. Telemetry adds `meetsnap_user` (userId/environment), `meetsnap_stats` (shot counters, trigger breakdown, rolling capture speed), `meetsnap_update` (update banner + 24h snooze), and `meetsnap_dom_alert` (per-version/day dedupe token). Per-session error dedupe lives in `chrome.storage.session` under `meetsnap_seen_errors`. `chrome.alarms` runs the daily DAU ping + update check (`meetsnap-daily`, `meetsnap-ping-retry`). Remote update manifest: `version.json` on the default branch.
 
 ## Gotchas
 

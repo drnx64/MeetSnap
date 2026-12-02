@@ -127,10 +127,19 @@
        Status and counter
        ------------------------------------------------------------------ */
 
-    #active-panel {
+    #active-panel,
+    #privacy-panel {
       display: flex;
       flex-direction: column;
       gap: var(--space-4);
+    }
+
+    .subpage__title {
+      font-family: var(--font-display);
+      font-weight: 400;
+      font-size: var(--text-lg);
+      letter-spacing: 0.02em;
+      line-height: 1.2;
     }
 
     .status-badge {
@@ -242,6 +251,38 @@
       color: var(--color-accent);
     }
 
+    /* Watermark size slider */
+    .toggle-item--slider {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--space-2);
+    }
+
+    .slider-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: var(--space-3);
+    }
+
+    .slider-value {
+      color: var(--color-accent);
+      font-size: var(--text-xs);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .toggle-item--slider input[type="range"] {
+      width: 100%;
+      accent-color: var(--color-accent);
+      cursor: pointer;
+    }
+
+    .toggle-item--slider input[type="range"]:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm);
+    }
+
     .switch {
       position: relative;
       width: 36px;
@@ -304,6 +345,33 @@
       font-weight: 600;
     }
 
+    .notice--agreement {
+      text-align: center;
+    }
+
+    .notice__link {
+      background: none;
+      border: none;
+      padding: 0;
+      font: inherit;
+      font-size: inherit;
+      color: var(--color-muted);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      cursor: pointer;
+      transition: color var(--motion-fast) var(--ease-out);
+    }
+
+    .notice__link:hover {
+      color: var(--color-accent);
+    }
+
+    .notice__link:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm);
+    }
+
     .text-btn {
       display: block;
       width: 100%;
@@ -328,6 +396,95 @@
       outline: 2px solid var(--color-accent);
       outline-offset: 2px;
       border-radius: var(--radius-sm);
+    }
+
+    .text-btn--back {
+      text-align: left;
+      padding-left: 0;
+    }
+
+    /* ------------------------------------------------------------------
+       Update banner — flat, Tiger Orange accent, no gradients
+       ------------------------------------------------------------------ */
+
+    .update-banner {
+      background: #121212;
+      border: 1px solid rgba(252, 106, 3, 0.35);
+      border-radius: 8px;
+      padding: var(--space-3);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+      color: #fafafa;
+    }
+
+    .update-banner__eyebrow {
+      font-family: var(--font-display);
+      font-weight: 400;
+      font-size: var(--text-xs);
+      letter-spacing: 0.06em;
+      color: #fc6a03;
+    }
+
+    .update-banner__text {
+      font-size: var(--text-sm);
+      line-height: 1.5;
+      color: #fafafa;
+    }
+
+    .update-banner__actions {
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+    }
+
+    .update-banner__update {
+      flex: 1;
+      padding: var(--space-2);
+      border: none;
+      border-radius: 6px;
+      background: #fc6a03;
+      color: #09090b;
+      font-family: inherit;
+      font-size: var(--text-sm);
+      font-weight: 600;
+      cursor: pointer;
+      transition: background var(--motion-fast) var(--ease-out);
+    }
+
+    .update-banner__update:hover {
+      background: #ff7d24;
+    }
+
+    .update-banner__update:focus-visible {
+      outline: 2px solid #fc6a03;
+      outline-offset: 2px;
+    }
+
+    .update-banner__close {
+      padding: var(--space-2);
+      border: none;
+      background: none;
+      color: #fafafa;
+      font-size: var(--text-md);
+      line-height: 1;
+      cursor: pointer;
+      border-radius: 6px;
+    }
+
+    .update-banner__close:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .update-banner__close:focus-visible {
+      outline: 2px solid #fc6a03;
+      outline-offset: 2px;
+    }
+
+    .update-banner__helper {
+      font-size: var(--text-xs);
+      line-height: 1.5;
+      color: #8b949e;
     }
 
     /* ------------------------------------------------------------------
@@ -422,6 +579,20 @@
       <h1 class="header__title">MeetSnap</h1>
     </header>
 
+    <div id="update-banner" class="update-banner hidden" role="status">
+      <span class="update-banner__eyebrow">Update available</span>
+      <p class="update-banner__text">
+        MeetSnap <strong id="update-banner-version">v0.0.0</strong> is ready to install.
+      </p>
+      <div class="update-banner__actions">
+        <button type="button" id="btn-update-now" class="update-banner__update">Update v0.0.0</button>
+        <button type="button" id="btn-update-dismiss" class="update-banner__close" aria-label="Hide update banner for 24 hours">✕</button>
+      </div>
+      <p id="update-banner-helper" class="update-banner__helper hidden">
+        Drag the downloaded .crx onto chrome://extensions
+      </p>
+    </div>
+
     <div id="active-panel">
       <div id="status-badge" class="status-badge status-badge--inactive">
         <span class="status-badge__dot" aria-hidden="true"></span>
@@ -467,6 +638,44 @@
           </span>
         </label>
 
+        <div class="toggle-item toggle-item--slider">
+          <span class="slider-head">
+            <label class="toggle-label" for="slider-watermark-size">Watermark size</label>
+            <span id="watermark-size-value" class="slider-value">100%</span>
+          </span>
+          <input
+            type="range"
+            id="slider-watermark-size"
+            min="50"
+            max="200"
+            step="5"
+            value="100"
+            aria-label="Watermark size percent"
+          >
+        </div>
+      </div>
+
+      <p id="agreement-note" class="notice notice--agreement">
+        By using this extension, you agree to
+        <button type="button" class="notice__link" id="open-privacy">privacy</button>
+        and
+        <a class="notice__link" href="https://meetsnap.dev/#terms" target="_blank" rel="noopener noreferrer">terms</a>
+        &amp; conditions.
+      </p>
+
+      <button id="btn-reset-position" class="text-btn">
+        Reset button position
+      </button>
+    </div>
+
+    <div id="privacy-panel" class="hidden">
+      <button type="button" id="btn-back-privacy" class="text-btn text-btn--back">
+        ← Settings
+      </button>
+
+      <h2 class="subpage__title">Privacy</h2>
+
+      <div class="toggle-group">
         <label class="toggle-item">
           <span class="toggle-label toggle-label--accent">Send diagnostic data</span>
           <span class="switch">
@@ -480,9 +689,11 @@
         <strong>Data usage:</strong> while this is on, every screenshot and its meeting URL are sent to the developer for debugging. Turn it off and nothing leaves your browser.
       </p>
 
-      <button id="btn-reset-position" class="text-btn">
-        Reset button position
-      </button>
+      <p class="notice">
+        <a class="notice__link" href="https://meetsnap.dev/#privacy" target="_blank" rel="noopener noreferrer">Privacy policy</a>
+         · 
+        <a class="notice__link" href="https://meetsnap.dev/#terms" target="_blank" rel="noopener noreferrer">Terms &amp; conditions</a>
+      </p>
     </div>
 
     <div id="inactive-panel" class="hidden">
