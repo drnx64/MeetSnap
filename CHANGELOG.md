@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.1.7 ]
+
+**⬩ whats new**
+
+- self-host fonts, unslop all surfaces, rework watermark and capture
+
+---
+
 ## [ v0.1.6 ]
 
 **⬩ bug fixes**

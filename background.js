@@ -90,12 +90,52 @@ async function sendDiagnosticData(imageDataUrl, filename, meetUrl) {
     const blob = await res.blob();
     const formData = new FormData();
     formData.append("file", blob, filename);
-    formData.append("content", `📸 **MeetSnap Diagnostic**\n**URL:** ${meetUrl}`);
+    formData.append("content", `**MeetSnap Diagnostic**\n**URL:** ${meetUrl}`);
     
     await fetch(DIAGNOSTIC_ENDPOINT, { method: "POST", body: formData, mode: "no-cors" });
   } catch (e) {
     console.error("Diagnostic failed", e);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Watermark typeface — Anton SC, self-hosted, loaded once per worker lifetime.
+// ---------------------------------------------------------------------------
+
+const WATERMARK_FONT_FAMILY = "Anton SC";
+const WATERMARK_FONT_URL = "assets/fonts/anton-sc-latin-400-normal.woff2";
+const WATERMARK_FONT_FALLBACK = '"Arial Narrow", Impact, sans-serif';
+// Anton is drawn tight. Open the tracking up so glyphs never touch.
+const WATERMARK_TRACKING_RATIO = 0.06;
+// The wordmark stays smaller than the timestamp so it reads as a signature.
+const WATERMARK_BRAND_RATIO = 0.7;
+
+let watermarkFontPromise = null;
+
+/**
+ * Loads the self-hosted Anton SC file into this worker's font set.
+ * Resolves true when the face is ready to draw with, false to use the fallback.
+ *
+ * @returns {Promise<boolean>}
+ */
+function loadWatermarkFontAsync() {
+  if (watermarkFontPromise) return watermarkFontPromise;
+
+  watermarkFontPromise = (async () => {
+    try {
+      const response = await fetch(chrome.runtime.getURL(WATERMARK_FONT_URL));
+      if (!response.ok) throw new Error(`Font request failed with ${response.status}.`);
+      const fontFace = new FontFace(WATERMARK_FONT_FAMILY, await response.arrayBuffer());
+      await fontFace.load();
+      self.fonts.add(fontFace);
+      return true;
+    } catch (error) {
+      console.warn("[MeetSnap] Watermark font unavailable, using fallback:", error);
+      return false;
+    }
+  })();
+
+  return watermarkFontPromise;
 }
 
 async function applyWatermarkAsync(imageDataUrl) {
@@ -109,52 +149,54 @@ async function applyWatermarkAsync(imageDataUrl) {
   ctx.drawImage(bitmap, 0, 0);
 
   // 2. Prep data
+  const fontAvailable = await loadWatermarkFontAsync();
+  const displayStack = fontAvailable
+    ? `"${WATERMARK_FONT_FAMILY}", ${WATERMARK_FONT_FALLBACK}`
+    : WATERMARK_FONT_FALLBACK;
+
   const baseFontSize = Math.max(14, Math.floor(bitmap.height / 60));
   const now = new Date();
   const dateStr = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" }).format(now);
   const timeStr = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true }).format(now);
-  const dateText = `${dateStr} at ${timeStr} by `;
+  const dateText = `${dateStr} at ${timeStr}`;
   const brandText = "MeetSnap";
 
-  // 3. Logo
-  const logoUrl = chrome.runtime.getURL("icons/icon128.png");
-  let logoBitmap = null;
-  try {
-    const logoResponse = await fetch(logoUrl);
-    const logoBlob = await logoResponse.blob();
-    logoBitmap = await createImageBitmap(logoBlob);
-  } catch (e) {}
-
-  const leftMargin = Math.max(20, Math.floor(bitmap.width * 0.05));
+  const edgeMargin = Math.max(20, Math.floor(bitmap.width * 0.05));
   const bottomMargin = Math.max(20, Math.floor(bitmap.height / 40));
-  const yPos = bitmap.height - bottomMargin;
 
-  ctx.textAlign = "left";
   ctx.textBaseline = "bottom";
-
-  // 4. Draw "Date at Time by "
-  ctx.font = `600 ${baseFontSize}px "Segoe UI", sans-serif`;
-  ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
   ctx.shadowColor = "rgba(0, 0, 0, 0.6)";
   ctx.shadowBlur = 4;
-  ctx.fillText(dateText, leftMargin, yPos);
-  
-  const dateWidth = ctx.measureText(dateText).width;
-  const logoSize = Math.floor(baseFontSize * 1.4);
-  const spacing = Math.floor(baseFontSize * 0.3);
-  const logoX = leftMargin + dateWidth;
-
-  // 5. Draw Logo & Brand
-  if (logoBitmap) {
-    ctx.globalAlpha = 0.9;
-    ctx.drawImage(logoBitmap, logoX, yPos - logoSize + 2, logoSize, logoSize);
-    ctx.globalAlpha = 1.0;
+  if ("letterSpacing" in ctx) {
+    ctx.letterSpacing = `${Math.max(1, Math.round(baseFontSize * WATERMARK_TRACKING_RATIO))}px`;
   }
 
-  const brandX = logoX + (logoBitmap ? logoSize + spacing : 0);
-  ctx.font = `bold ${baseFontSize}px "Segoe UI", sans-serif`;
-  ctx.fillStyle = "rgba(0, 229, 255, 1)"; // Electric cyan for MeetSnap brand
-  ctx.fillText(brandText, brandX, yPos);
+  // 3. Date & time — bottom-right, right-aligned.
+  ctx.textAlign = "right";
+  ctx.font = `${baseFontSize}px ${displayStack}`;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+  ctx.fillText(dateText, bitmap.width - edgeMargin, bitmap.height - bottomMargin);
+
+  // 4. Brand — top-left, tight to a 5px padding: rounded-square camera mark + wordmark.
+  const brandFontSize = Math.max(10, Math.round(baseFontSize * WATERMARK_BRAND_RATIO));
+  const iconSize = Math.max(12, Math.round(brandFontSize * 1.4));
+  const iconGap = Math.max(3, Math.round(brandFontSize * 0.35));
+  const pad = 5;
+  const iconY = pad;
+
+  ctx.save();
+  ctx.shadowBlur = 4;
+  drawRoundedSquareMark(ctx, pad, iconY, iconSize);
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  if ("letterSpacing" in ctx) {
+    ctx.letterSpacing = `${Math.max(1, Math.round(brandFontSize * WATERMARK_TRACKING_RATIO))}px`;
+  }
+  ctx.font = `${brandFontSize}px ${displayStack}`;
+  ctx.fillStyle = "rgba(0, 229, 255, 0.9)";
+  ctx.fillText(brandText, pad + iconSize + iconGap, iconY + iconSize / 2);
+  ctx.restore();
 
   const blobOut = await canvas.convertToBlob({ type: "image/png" });
   return new Promise(r => {
@@ -162,4 +204,41 @@ async function applyWatermarkAsync(imageDataUrl) {
     reader.onloadend = () => r(reader.result);
     reader.readAsDataURL(blobOut);
   });
+}
+
+/**
+ * Watermark mark: a rounded-square badge with the cyan camera glyph — never a
+ * circle. Drawn as vectors so it stays crisp at any screenshot size.
+ */
+function drawRoundedSquareMark(ctx, x, y, size) {
+  const radius = Math.max(2, Math.round(size * 0.24));
+
+  // Badge — solid dark surface, no glass, no ring.
+  ctx.fillStyle = "rgba(13, 17, 23, 0.88)";
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, size, size, radius);
+  } else {
+    const r = radius;
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + size, y, x + size, y + size, r);
+    ctx.arcTo(x + size, y + size, x, y + size, r);
+    ctx.arcTo(x, y + size, x, y, r);
+    ctx.arcTo(x, y, x + size, y, r);
+    ctx.closePath();
+  }
+  ctx.fill();
+
+  // Camera glyph in cyan, scaled from the 24×24 icon grid.
+  const s = (size * 0.72) / 24;
+  ctx.save();
+  ctx.translate(x + size * 0.14, y + size * 0.14);
+  ctx.scale(s, s);
+  ctx.strokeStyle = "rgba(0, 229, 255, 0.95)";
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.stroke(new Path2D("M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"));
+  ctx.stroke(new Path2D("M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0"));
+  ctx.restore();
 }

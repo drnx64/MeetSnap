@@ -3,7 +3,6 @@
 // =============================================================================
 
 const RATE_LIMIT_INTERVAL_MS = 2000;
-const BUTTON_HIDE_DURATION_MS = 1500;
 const TOAST_DISPLAY_DURATION_MS = 4500;
 const SNAP_EDGE_THRESHOLD_PX = 80;
 const SNAP_EDGE_MARGIN_PX = 20;
@@ -203,6 +202,14 @@ function injectFloatingUI() {
   floatingContainer.setAttribute("role", "toolbar");
   floatingContainer.setAttribute("aria-label", "MeetSnap screenshot tools");
 
+  // Default anchor: upper-right of the Meet viewport.
+  // restoreButtonPositionAsync() overrides this with a previously dragged position.
+  floatingContainer.style.left   = "auto";
+  floatingContainer.style.right  = `${SNAP_EDGE_MARGIN_PX}px`;
+  floatingContainer.style.top    = `${SNAP_EDGE_MARGIN_PX}px`;
+  floatingContainer.style.bottom = "auto";
+  updateTooltipAnchor();
+
   screenshotButton = buildScreenshotButton(false);
   floatingContainer.appendChild(screenshotButton);
 
@@ -236,46 +243,68 @@ async function handleScreenshotButtonClick(event) {
 
 async function triggerScreenshotAsync() {
   recordScreenshotTimestamp();
-  hideButtonsTemporarily();
-
-  if (currentSettings.visualFlashEnabled) {
-    triggerScreenFlash();
-  }
-
-  triggerRippleEffect();
 
   if (!isContextValid()) {
     showToast("Extension context invalidated. Please refresh Google Meet.", "error");
     return;
   }
 
+  // 1. Start the clipboard write NOW, while the click/keypress user activation
+  //    is still live. ClipboardItem accepts a Promise for the image blob, so
+  //    the write can be armed before capture and fed the bitmap afterwards.
+  //    (Awaiting capture first is what threw the DOMException.)
+  const clipboardClaim = armClipboardClaim();
+
+  // 2. Strip every floating overlay off the page — ours and other extensions' —
+  //    then wait for a paint so the captured frame contains only the page.
+  const restoreUi = hideUiForCapture();
+  await nextPaintAsync();
+
+  let result = null;
+  let requestFailed = false;
   try {
     console.debug("MeetSnap: Sending capture request...");
-    const result = await chrome.runtime.sendMessage({
+    result = await chrome.runtime.sendMessage({
       action:         "captureScreenshot",
       meetUrl:        window.location.href,
       diagnosticEnabled: currentSettings.diagnosticEnabled
     });
-
-    if (result && result.success) {
-      // COPY TO CLIPBOARD immediately while we have user activation
-      if (result.imageDataUrl) {
-        copyDataUrlToClipboard(result.imageDataUrl);
-      }
-
-      sessionState.screenshotCount += 1;
-      showToast(`Screenshot saved & copied to clipboard  ·  ${sessionState.screenshotCount} this session`, "success");
-      broadcastSessionCountAsync(sessionState.screenshotCount);
-
-      if (currentSettings.autoTiledEnabled) {
-        ensureTiledLayoutAsync().catch(e => console.debug("MeetSnap: Auto-tiled failed:", e));
-      }
-    } else {
-      const errorMsg = result ? result.errorMessage : "Capture blocked.";
-      showToast(errorMsg, "error");
-    }
   } catch (error) {
+    requestFailed = true;
+  }
+
+  // 3. Frame is captured — bring the UI back and give feedback.
+  restoreUi();
+  if (currentSettings.visualFlashEnabled) triggerScreenFlash();
+  triggerRippleEffect();
+
+  if (requestFailed) {
+    settleClipboardClaim(clipboardClaim, null, new Error("Capture request failed"));
     showToast("Refresh Google Meet to enable capture.", "error");
+    return;
+  }
+
+  if (result && result.success) {
+    const copied = result.imageDataUrl
+      ? await copyDataUrlToClipboard(result.imageDataUrl, clipboardClaim)
+      : (settleClipboardClaim(clipboardClaim, null, new Error("No image returned")), false);
+
+    sessionState.screenshotCount += 1;
+    showToast(
+      copied
+        ? `Screenshot saved & copied to clipboard  ·  ${sessionState.screenshotCount} this session`
+        : `Screenshot saved (clipboard copy blocked)  ·  ${sessionState.screenshotCount} this session`,
+      copied ? "success" : "warning"
+    );
+    broadcastSessionCountAsync(sessionState.screenshotCount);
+
+    if (currentSettings.autoTiledEnabled) {
+      ensureTiledLayoutAsync().catch(e => console.debug("MeetSnap: Auto-tiled failed:", e));
+    }
+  } else {
+    settleClipboardClaim(clipboardClaim, null, new Error("Capture failed"));
+    const errorMsg = result ? result.errorMessage : "Capture blocked.";
+    showToast(errorMsg, "error");
   }
 }
 
@@ -307,12 +336,59 @@ function recordScreenshotTimestamp() {
   sessionState.lastScreenshotTimestampMs = Date.now();
 }
 
-function hideButtonsTemporarily() {
-  const btns = [screenshotButton, nativeButton].filter(Boolean);
-  btns.forEach(btn => btn.classList.add("meetsnap-button--hidden"));
-  setTimeout(() => {
-    btns.forEach(btn => btn.classList.remove("meetsnap-button--hidden"));
-  }, BUTTON_HIDE_DURATION_MS);
+/**
+ * Hides MeetSnap's UI and any other extension's max-z-index overlays so the
+ * captured frame contains only the page. Returns a restore callback.
+ */
+function hideUiForCapture() {
+  const overrides = [];
+  const hideWithInline = (el) => {
+    if (!el) return;
+    const prevValue  = el.style.getPropertyValue("visibility");
+    const prevPrio   = el.style.getPropertyPriority("visibility");
+    el.style.setProperty("visibility", "hidden", "important");
+    overrides.push(() => {
+      if (prevValue) el.style.setProperty("visibility", prevValue, prevPrio);
+      else el.style.removeProperty("visibility");
+    });
+  };
+
+  const nativeWrapper = nativeButton ? (nativeButton.closest(".meetsnap-native-wrapper") || nativeButton) : null;
+  [floatingContainer, nativeWrapper, toastContainer, flashOverlay].forEach(hideWithInline);
+
+  // Other extensions pin floating overlays to <html>/<body> with a near-max
+  // z-index — hide anything like that so it stays out of the shot.
+  const SKIPPED_TAGS = new Set(["SCRIPT", "STYLE", "LINK", "META", "TEMPLATE", "NOSCRIPT"]);
+  for (const root of [document.documentElement, document.body]) {
+    for (const el of root.children) {
+      if (SKIPPED_TAGS.has(el.tagName)) continue;
+      if (el.closest("#meetsnap-container, .meetsnap-native-wrapper, #meetsnap-flash, #meetsnap-toast-container")) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      if (cs.position !== "fixed" && cs.position !== "sticky") continue;
+      const z = parseInt(cs.zIndex, 10);
+      if (!Number.isFinite(z) || Math.abs(z) < 1000000) continue;
+      hideWithInline(el);
+    }
+  }
+
+  return function restoreCaptureUi() {
+    for (const fn of overrides) fn();
+  };
+}
+
+/**
+ * Resolves after the browser has painted the hidden state, so
+ * captureVisibleTab never grabs the pre-hide frame.
+ */
+function nextPaintAsync() {
+  return new Promise((resolve) => {
+    if (document.hidden) { resolve(); return; }
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    requestAnimationFrame(() => requestAnimationFrame(finish));
+    setTimeout(finish, 250); // safety net when rAF is throttled
+  });
 }
 
 function triggerRippleEffect() {
@@ -442,6 +518,7 @@ function translateContainerToPointer(pointerX, pointerY) {
   floatingContainer.style.top  = `${clampedY}px`;
   floatingContainer.style.right = "auto";
   floatingContainer.style.bottom = "auto";
+  updateTooltipAnchor();
 }
 
 async function snapToNearestEdgeAsync() {
@@ -461,11 +538,24 @@ async function snapToNearestEdgeAsync() {
 
   floatingContainer.style.left = `${snappedX}px`;
   floatingContainer.style.top  = `${snappedY}px`;
+  updateTooltipAnchor();
   if (isContextValid()) {
     try {
       chrome.storage.local.set({ [STORAGE_KEY_POSITION]: { x: snappedX, y: snappedY } });
     } catch (e) {}
   }
+}
+
+/**
+ * Keeps the onboarding tooltip on-screen: when the floating container sits
+ * on the left half of the viewport, anchor the tooltip to its right edge
+ * instead of its left (default is upper-right, so tooltip hangs left).
+ */
+function updateTooltipAnchor() {
+  if (!floatingContainer) return;
+  const rect = floatingContainer.getBoundingClientRect();
+  const onLeftHalf = (rect.left + rect.width / 2) < (window.innerWidth / 2);
+  floatingContainer.classList.toggle("meetsnap-container--tooltip-left", onLeftHalf);
 }
 
 async function restoreButtonPositionAsync() {
@@ -480,6 +570,7 @@ async function restoreButtonPositionAsync() {
           floatingContainer.style.top  = `${pos.y}px`;
           floatingContainer.style.right = "auto";
           floatingContainer.style.bottom = "auto";
+          updateTooltipAnchor();
         }
       } catch (e) {}
     });
@@ -488,10 +579,11 @@ async function restoreButtonPositionAsync() {
 
 function resetButtonToDefaultPosition() {
   if (!floatingContainer) return;
-  floatingContainer.style.left   = `${SNAP_EDGE_MARGIN_PX}px`;
+  floatingContainer.style.left   = "auto";
+  floatingContainer.style.right  = `${SNAP_EDGE_MARGIN_PX}px`;
   floatingContainer.style.top    = `${SNAP_EDGE_MARGIN_PX}px`;
-  floatingContainer.style.right  = "auto";
   floatingContainer.style.bottom = "auto";
+  updateTooltipAnchor();
   if (isContextValid()) {
     try {
       chrome.storage.local.remove(STORAGE_KEY_POSITION);
@@ -520,7 +612,7 @@ function renderOnboardingTooltip() {
   if (!floatingContainer) return;
   const tooltip = document.createElement("div");
   tooltip.className = "meetsnap-tooltip";
-  tooltip.innerHTML = `<strong>MeetSnap ready</strong><span>Click the button or press <kbd>Ctrl+Shift+S</kbd>.</span><button class="meetsnap-tooltip__dismiss">✕</button>`;
+  tooltip.innerHTML = `<strong>MeetSnap ready</strong><span>Click the button or press <kbd>Ctrl+Shift+S</kbd>.</span><button class="meetsnap-tooltip__dismiss" aria-label="Dismiss tips">✕</button>`;
   floatingContainer.appendChild(tooltip);
   requestAnimationFrame(() => tooltip.classList.add("meetsnap-tooltip--visible"));
   tooltip.querySelector(".meetsnap-tooltip__dismiss").addEventListener("click", () => dismissTooltip(tooltip));
@@ -557,38 +649,97 @@ async function broadcastSessionCountAsync(count) {
 }
 
 /**
- * Copies a base64/dataURL image to the system clipboard.
+ * Arms a clipboard write while the click/keypress user activation is still
+ * live. ClipboardItem accepts a Promise for the blob, so write() can start
+ * now and receive the image once capture finishes. Returns null when the
+ * async clipboard API is unavailable or the page is unfocused.
  */
-async function copyDataUrlToClipboard(dataUrl) {
+function armClipboardClaim() {
   try {
-    const response = await fetch(dataUrl);
-    const blob = await response.blob();
-    
-    // Primary: modern API
-    const item = new ClipboardItem({ [blob.type]: blob });
-    await navigator.clipboard.write([item]);
-    console.log("MeetSnap: Copied to clipboard via navigator.clipboard");
+    if (!navigator.clipboard || typeof navigator.clipboard.write !== "function" || typeof ClipboardItem === "undefined") return null;
+    if (!document.hasFocus()) return null;
+
+    let resolveBlob, rejectBlob;
+    const blobPromise = new Promise((resolve, reject) => {
+      resolveBlob = resolve;
+      rejectBlob  = reject;
+    });
+    const claim = { blobPromise, resolveBlob, rejectBlob, writePromise: null };
+    claim.writePromise = navigator.clipboard.write([new ClipboardItem({ "image/png": blobPromise })]);
+    claim.writePromise.catch(() => {}); // observed later in copyDataUrlToClipboard
+    return claim;
   } catch (err) {
-    console.warn("MeetSnap: navigator.clipboard failed, using fallback", err);
+    console.debug(`MeetSnap: clipboard unavailable (${err && err.name}: ${err && err.message})`);
+    return null;
+  }
+}
+
+/**
+ * Settles an armed claim without an image (capture failed) so its pending
+ * promise rejects instead of hanging until the browser times it out.
+ */
+function settleClipboardClaim(claim, dataUrl, error) {
+  if (!claim) return;
+  if (dataUrl) {
+    fetch(dataUrl).then(r => r.blob()).then(claim.resolveBlob).catch(claim.rejectBlob);
+  } else {
+    claim.rejectBlob(error || new Error("Capture failed"));
+  }
+}
+
+/**
+ * Finishes the clipboard copy for a captured screenshot.
+ * Returns true when the image actually reached the clipboard.
+ */
+async function copyDataUrlToClipboard(dataUrl, clipboardClaim) {
+  // Primary: the write was armed during user activation — feed it the blob.
+  if (clipboardClaim) {
     try {
-      const img = document.createElement("img");
-      img.src = dataUrl;
-      const div = document.createElement("div");
-      div.contentEditable = true;
-      div.appendChild(img);
-      document.body.appendChild(div);
-      
-      const range = document.createRange();
-      range.selectNode(div);
-      const sel = window.getSelection();
-      sel.removeAllRanges();
-      sel.addRange(range);
-      
-      document.execCommand("copy");
-      document.body.removeChild(div);
-      console.log("MeetSnap: Copied to clipboard via execCommand fallback");
-    } catch (err2) {
-      console.error("MeetSnap: Failed to copy to clipboard", err2);
+      const response = await fetch(dataUrl);
+      const blob = await response.blob();
+      clipboardClaim.resolveBlob(blob);
+      await clipboardClaim.writePromise;
+      return true;
+    } catch (err) {
+      const reason = (err && (err.name + ": " + err.message)) || String(err);
+      console.debug(`MeetSnap: clipboard write failed (${reason}); trying execCommand fallback`);
     }
+  } else if (navigator.clipboard && document.hasFocus()) {
+    // Claim couldn't be armed — one direct attempt, still inside activation.
+    try {
+      const response = await fetch(dataUrl);
+      const blob = await response.blob();
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+      return true;
+    } catch (err) {
+      const reason = (err && (err.name + ": " + err.message)) || String(err);
+      console.debug(`MeetSnap: clipboard write failed (${reason}); trying execCommand fallback`);
+    }
+  }
+
+  // Fallback: legacy selection + execCommand copy.
+  try {
+    const img = document.createElement("img");
+    img.src = dataUrl;
+    const div = document.createElement("div");
+    div.contentEditable = true;
+    div.appendChild(img);
+    document.body.appendChild(div);
+
+    const range = document.createRange();
+    range.selectNode(div);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    const copied = document.execCommand("copy");
+    document.body.removeChild(div);
+    sel.removeAllRanges();
+    console.debug(`MeetSnap: execCommand copy ${copied ? "succeeded" : "was rejected"}`);
+    return copied;
+  } catch (err2) {
+    const reason = (err2 && (err2.name + ": " + err2.message)) || String(err2);
+    console.debug(`MeetSnap: clipboard copy failed (${reason})`);
+    return false;
   }
 }

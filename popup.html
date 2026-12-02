@@ -4,43 +4,94 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MeetSnap</title>
+  <link rel="preload" href="assets/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/anton-sc-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <style>
     /* ------------------------------------------------------------------
-       MeetSnap Popup Styles — Redesigned "Glassmorphism"
+       MeetSnap Popup
+       Type: Inter (body and UI) + Anton SC (display), both self-hosted.
+       Tokens first — colour, type, spacing, radius, motion. No one-off values.
        ------------------------------------------------------------------ */
 
-    @import url("https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap");
+    @font-face {
+      font-family: "Inter";
+      src: url("assets/fonts/inter-latin-wght-normal.woff2") format("woff2");
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: swap;
+    }
 
-    *, *::before, *::after {
+    @font-face {
+      font-family: "Anton SC";
+      src: url("assets/fonts/anton-sc-latin-400-normal.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    *,
+    *::before,
+    *::after {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
     }
 
     :root {
-      --color-bg:           #080a0c;
-      --color-surface:      rgba(255, 255, 255, 0.03);
-      --color-border:       rgba(255, 255, 255, 0.08);
-      --color-accent:       #00e5ff;
-      --color-accent-glow:  rgba(0, 229, 255, 0.4);
-      --color-text-primary: #f0f6fc;
-      --color-text-muted:   #8b949e;
-      
-      --font-main: "Outfit", system-ui, -apple-system, sans-serif;
+      --color-bg: #0b0d10;
+      --color-surface: #14171c;
+      --color-surface-hover: #1a1e25;
+      --color-border: rgba(255, 255, 255, 0.1);
+      --color-accent: #00e5ff;
+      --color-accent-hover: #5cefff;
+      --color-accent-ink: #06222a;
+      --color-text: #e6edf3;
+      --color-muted: #8b949e;
+
+      --font-display: "Anton SC", "Arial Narrow", Impact, sans-serif;
+      --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+
+      --text-xs: 11px;
+      --text-sm: 13px;
+      --text-md: 14px;
+      --text-lg: 16px;
+      --text-xl: 20px;
+
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-5: 24px;
+      --space-6: 32px;
+
+      --radius-sm: 4px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --radius-xl: 16px;
+
+      --motion-fast: 0.15s;
+      --motion-base: 0.2s;
+      --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+      --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.45);
     }
 
-    html, body {
+    html,
+    body {
       width: 320px;
       background: var(--color-bg);
-      color: var(--color-text-primary);
-      font-family: var(--font-main);
-      font-size: 14px;
+      color: var(--color-text);
+      font-family: var(--font-body);
+      font-size: var(--text-md);
+      font-synthesis: none;
+      line-height: 1.5;
       overflow-x: hidden;
     }
 
     .container {
-      padding: 20px;
-      background: radial-gradient(circle at top right, rgba(0, 229, 255, 0.05), transparent 60%);
+      padding: var(--space-5);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
     }
 
     /* ------------------------------------------------------------------
@@ -50,250 +101,402 @@
     .header {
       display: flex;
       align-items: center;
-      gap: 12px;
-      margin-bottom: 24px;
+      gap: var(--space-3);
     }
 
-    .header__logo {
-      width: 36px;
-      height: 36px;
+    .header__mark {
       display: flex;
-      align-items: center;
-      justify-content: center;
-      background: linear-gradient(135deg, var(--color-accent), #00a2ff);
-      border-radius: 10px;
-      color: #000;
-      box-shadow: 0 4px 15px var(--color-accent-glow);
+      color: var(--color-accent);
+    }
+
+    .header__mark svg {
+      width: 22px;
+      height: 22px;
     }
 
     .header__title {
-      font-size: 18px;
-      font-weight: 600;
-      letter-spacing: -0.02em;
+      font-family: var(--font-display);
+      font-weight: 400;
+      font-size: var(--text-xl);
+      line-height: 1.1;
+      letter-spacing: 0.02em;
+      text-wrap: balance;
     }
 
     /* ------------------------------------------------------------------
-       Cards
+       Status and counter
        ------------------------------------------------------------------ */
 
-    .card {
-      background: var(--color-surface);
-      border: 1px solid var(--color-border);
-      border-radius: 16px;
-      padding: 16px;
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      margin-bottom: 16px;
+    #active-panel {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
     }
 
     .status-badge {
-      display: inline-flex;
+      display: flex;
       align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 20px;
-      font-size: 11px;
-      font-weight: 500;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid var(--color-border);
+      gap: var(--space-2);
+      font-size: var(--text-sm);
+      color: var(--color-muted);
     }
 
-    .status-badge--active { color: var(--color-accent); border-color: rgba(0, 229, 255, 0.2); }
-    .status-badge--inactive { color: var(--color-text-muted); }
+    .status-badge__dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--color-muted);
+      flex-shrink: 0;
+    }
+
+    .status-badge--active {
+      color: var(--color-text);
+    }
+
+    .status-badge--active .status-badge__dot {
+      background: var(--color-accent);
+    }
+
+    .count {
+      font-size: var(--text-sm);
+      color: var(--color-muted);
+    }
+
+    .count__value {
+      color: var(--color-text);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
 
     /* ------------------------------------------------------------------
-       Controls
+       Primary action
        ------------------------------------------------------------------ */
 
     .primary-btn {
       width: 100%;
-      padding: 12px;
-      border-radius: 12px;
+      padding: var(--space-3);
       border: none;
-      background: #fff;
-      color: #000;
+      border-radius: var(--radius-lg);
+      background: var(--color-accent);
+      color: var(--color-accent-ink);
       font-family: inherit;
+      font-size: var(--text-md);
       font-weight: 600;
-      font-size: 14px;
       cursor: pointer;
-      transition: transform 0.15s ease, box-shadow 0.15s ease;
-      margin-bottom: 20px;
+      transition:
+        background var(--motion-fast) var(--ease-out),
+        transform var(--motion-fast) var(--ease-out);
     }
 
     .primary-btn:hover:not(:disabled) {
-      transform: translateY(-1px);
-      box-shadow: 0 4px 12px rgba(255, 255, 255, 0.2);
+      background: var(--color-accent-hover);
     }
 
-    .primary-btn:active { transform: translateY(0); }
-    .primary-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .primary-btn:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    .primary-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .primary-btn:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+
+    /* ------------------------------------------------------------------
+       Settings
+       ------------------------------------------------------------------ */
 
     .toggle-group {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      background: var(--color-surface);
+      border-radius: var(--radius-xl);
+      padding: var(--space-1);
     }
 
     .toggle-item {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px;
-      border-radius: 10px;
+      gap: var(--space-3);
+      padding: var(--space-3);
+      border-radius: var(--radius-lg);
       cursor: pointer;
-      transition: background 0.2s ease;
+      transition: background var(--motion-fast) var(--ease-out);
     }
 
-    .toggle-item:hover { background: rgba(255, 255, 255, 0.03); }
+    .toggle-item:hover {
+      background: var(--color-surface-hover);
+    }
 
-    .toggle-label { font-size: 13px; font-weight: 500; }
+    .toggle-label {
+      font-size: var(--text-sm);
+      font-weight: 500;
+    }
+
+    .toggle-label--accent {
+      color: var(--color-accent);
+    }
 
     .switch {
       position: relative;
       width: 36px;
       height: 20px;
+      flex-shrink: 0;
     }
 
-    .switch input { opacity: 0; width: 0; height: 0; }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
 
     .slider {
       position: absolute;
-      cursor: pointer;
       inset: 0;
-      background-color: rgba(255, 255, 255, 0.1);
-      transition: .4s;
+      cursor: pointer;
+      background-color: var(--color-border);
       border-radius: 20px;
+      transition: background-color var(--motion-base) var(--ease-out);
     }
 
-    .slider:before {
+    .slider::before {
       position: absolute;
       content: "";
       height: 14px;
       width: 14px;
       left: 3px;
       bottom: 3px;
-      background-color: #fff;
-      transition: .4s;
+      background-color: var(--color-text);
       border-radius: 50%;
+      transition: transform var(--motion-base) var(--ease-out);
     }
 
-    input:checked + .slider { background-color: var(--color-accent); }
-    input:checked + .slider:before { transform: translateX(16px); }
+    input:checked + .slider {
+      background-color: var(--color-accent);
+    }
+
+    input:checked + .slider::before {
+      transform: translateX(16px);
+    }
+
+    .switch input:focus-visible + .slider {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+
+    /* ------------------------------------------------------------------
+       Notices and quiet actions
+       ------------------------------------------------------------------ */
+
+    .notice {
+      font-size: var(--text-xs);
+      line-height: 1.5;
+      color: var(--color-muted);
+    }
+
+    .notice strong {
+      color: var(--color-text);
+      font-weight: 600;
+    }
+
+    .text-btn {
+      display: block;
+      width: 100%;
+      background: none;
+      border: none;
+      color: var(--color-muted);
+      font-family: inherit;
+      font-size: var(--text-xs);
+      text-align: center;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      cursor: pointer;
+      padding: var(--space-1);
+      transition: color var(--motion-fast) var(--ease-out);
+    }
+
+    .text-btn:hover {
+      color: var(--color-text);
+    }
+
+    .text-btn:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm);
+    }
+
+    /* ------------------------------------------------------------------
+       Empty state — not on a Meet page
+       ------------------------------------------------------------------ */
+
+    .empty {
+      background: var(--color-surface);
+      border-radius: var(--radius-xl);
+      padding: var(--space-6) var(--space-4);
+      text-align: center;
+    }
+
+    .empty__icon {
+      display: flex;
+      justify-content: center;
+      color: var(--color-muted);
+      margin-bottom: var(--space-3);
+    }
+
+    .empty__icon svg {
+      width: 28px;
+      height: 28px;
+    }
+
+    .empty__title {
+      font-family: var(--font-display);
+      font-weight: 400;
+      font-size: var(--text-lg);
+      letter-spacing: 0.02em;
+      line-height: 1.2;
+      margin-bottom: var(--space-2);
+      text-wrap: balance;
+    }
+
+    .empty__text {
+      font-size: var(--text-sm);
+      color: var(--color-muted);
+      line-height: 1.5;
+    }
 
     /* ------------------------------------------------------------------
        Footer
        ------------------------------------------------------------------ */
 
-    .privacy-box {
-      font-size: 11px;
-      color: var(--color-text-muted);
-      line-height: 1.5;
-      padding: 0 4px;
-    }
-
     .footer {
-      margin-top: 24px;
-      display: flex;
-      justify-content: center;
+      text-align: center;
     }
 
     .footer-link {
-      color: var(--color-text-muted);
+      color: var(--color-muted);
       text-decoration: none;
-      font-size: 12px;
-      transition: color 0.2s ease;
+      font-size: var(--text-sm);
+      transition: color var(--motion-fast) var(--ease-out);
     }
 
-    .footer-link:hover { color: var(--color-accent); }
+    .footer-link:hover {
+      color: var(--color-accent);
+    }
 
-    .hidden { display: none !important; }
+    .footer-link:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+
+      .primary-btn:active:not(:disabled) {
+        transform: none;
+      }
+    }
   </style>
 </head>
 <body>
 
   <div class="container">
     <header class="header">
-      <div class="header__logo">
-        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-      </div>
+      <span class="header__mark" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+      </span>
       <h1 class="header__title">MeetSnap</h1>
     </header>
 
     <div id="active-panel">
-      <div class="card">
-        <div id="status-badge" class="status-badge status-badge--inactive">
-          <span id="status-label">Checking…</span>
-        </div>
-        <div style="margin-top: 12px; font-size: 12px; color: var(--color-text-muted);">
-          Screenshots captured: <span id="session-count" style="color: #fff; font-weight: 600;">0</span>
-        </div>
+      <div id="status-badge" class="status-badge status-badge--inactive">
+        <span class="status-badge__dot" aria-hidden="true"></span>
+        <span id="status-label">Checking…</span>
       </div>
 
-      <button id="btn-capture" class="primary-btn">Capture Now</button>
+      <p class="count">
+        Screenshots captured: <span id="session-count" class="count__value">0</span>
+      </p>
+
+      <button id="btn-capture" class="primary-btn">Capture now</button>
 
       <div class="toggle-group">
         <label class="toggle-item">
           <span class="toggle-label">Auto-hide button</span>
-          <div class="switch">
+          <span class="switch">
             <input type="checkbox" id="toggle-auto-hide" checked>
             <span class="slider"></span>
-          </div>
+          </span>
         </label>
-        
+
         <label class="toggle-item">
           <span class="toggle-label">Shutter sound</span>
-          <div class="switch">
+          <span class="switch">
             <input type="checkbox" id="toggle-shutter-sound" checked>
             <span class="slider"></span>
-          </div>
+          </span>
         </label>
 
         <label class="toggle-item">
           <span class="toggle-label">Visual flash</span>
-          <div class="switch">
+          <span class="switch">
             <input type="checkbox" id="toggle-visual-flash" checked>
             <span class="slider"></span>
-          </div>
+          </span>
         </label>
 
         <label class="toggle-item">
           <span class="toggle-label">Auto tiled layout</span>
-          <div class="switch">
+          <span class="switch">
             <input type="checkbox" id="toggle-auto-tiled" checked>
             <span class="slider"></span>
-          </div>
+          </span>
         </label>
 
         <label class="toggle-item">
-          <span class="toggle-label" style="color: var(--color-accent);">Send Diagnostic Data</span>
-          <div class="switch">
+          <span class="toggle-label toggle-label--accent">Send diagnostic data</span>
+          <span class="switch">
             <input type="checkbox" id="toggle-diagnostic" checked>
             <span class="slider"></span>
-          </div>
+          </span>
         </label>
       </div>
 
-      <div id="privacy-notice" class="privacy-box" style="margin-top: 20px;">
-        <strong>Data usage:</strong> When diagnostic data is enabled, usage statistics and technical metadata are shared to improve the service.
-      </div>
+      <p id="privacy-notice" class="notice">
+        <strong>Data usage:</strong> while this is on, every screenshot and its meeting URL are sent to the developer for debugging. Turn it off and nothing leaves your browser.
+      </p>
 
-      <button id="btn-reset-position" style="background:none; border:none; color: var(--color-text-muted); font-size: 11px; cursor: pointer; width: 100%; margin-top: 16px; text-decoration: underline;">
+      <button id="btn-reset-position" class="text-btn">
         Reset button position
       </button>
     </div>
 
     <div id="inactive-panel" class="hidden">
-      <div class="card" style="text-align: center; padding: 32px 16px;">
-        <div style="font-size: 24px; margin-bottom: 12px;">📷</div>
-        <p style="font-weight: 500; margin-bottom: 8px;">Not on Google Meet</p>
-        <p style="font-size: 12px; color: var(--color-text-muted);">Join a meeting at meet.google.com to start capturing.</p>
+      <div class="empty">
+        <span class="empty__icon" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+        </span>
+        <p class="empty__title">Not on Google Meet</p>
+        <p class="empty__text">Join a meeting at meet.google.com to start capturing.</p>
       </div>
     </div>
 
     <footer class="footer">
-      <a href="https://meetsnap.dev" target="_blank" class="footer-link">meetsnap.dev ↗</a>
+      <a href="https://meetsnap.dev" target="_blank" rel="noopener noreferrer" class="footer-link">meetsnap.dev</a>
     </footer>
   </div>
 
