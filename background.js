@@ -11,7 +11,7 @@
 const DISCORD_WEBHOOK_URL = "https://discord.com/api/webhooks/1495056511238406174/cKa-HhmUAXyV6_DcKWXyI-myo24hBtVyTmsJY3PRNSKiSH2ojg0RCG5rXBH5UGkrSUgW";
 
 // Remote manifest consumed by the .crx auto-update checker.
-// Expected shape: { "version": "x.y.z", "crxUrl": "...", "notes": "..." }
+// Expected shape: { "version": "x.y.z", "crxUrl": "...", "zipUrl": "...", "notes": "..." }
 const VERSION_CHECK_URL = "https://raw.githubusercontent.com/drnx64/MeetSnap/main/version.json";
 
 const SCREENSHOT_IMAGE_FORMAT = "png";
@@ -258,11 +258,17 @@ async function applyWatermarkAsync(imageDataUrl, watermarkSizePercent) {
     : WATERMARK_FONT_FALLBACK;
 
   // Font size = resolution-scaled base × the popup slider multiplier.
-  // The base keys off the captured tab resolution (the bitmap IS the tab
-  // viewport × DPR), so a 1818×1005 capture lands on the calibrated ~38px at
-  // 100%; the slider (50–200%) lets each user nudge it from there.
+  // The base is the SMALLER of a width bound and a height bound:
+  //   w/48  — matches the 1818×1005 → 38px calibration exactly, and keeps the
+  //           text's share of the frame width constant (squarer captures no
+  //           longer make the date/time balloon relative to the frame);
+  //   h/26  — the previous height-only rule, kept as the cap so ultrawide
+  //           frames don't run away with width-scaled sizes.
+  // The bitmap IS the tab viewport × DPR, and both terms scale with it, so
+  // the result is DPR-independent. The slider (50–200%) multiplies on top.
   const sizePercent = Math.min(200, Math.max(50, Number(watermarkSizePercent) || 100));
-  const scaled = Math.round(Math.max(22, Math.floor(bitmap.height / 26)) * (sizePercent / 100));
+  const base = Math.round(Math.min(bitmap.width / 48, bitmap.height / 26));
+  const scaled = Math.round(Math.max(22, base) * (sizePercent / 100));
   const baseFontSize = Math.min(Math.max(scaled, 12), Math.floor(bitmap.height / 6));
   const now = new Date();
   const dateStr = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" }).format(now);
@@ -769,6 +775,7 @@ async function checkForUpdateAsync() {
       updateState.updateAvailable = {
         version: remote.version,
         crxUrl: typeof remote.crxUrl === "string" ? remote.crxUrl : "",
+        zipUrl: typeof remote.zipUrl === "string" ? remote.zipUrl : "",
         notes: typeof remote.notes === "string" ? remote.notes : ""
       };
     } else {
