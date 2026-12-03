@@ -22,7 +22,7 @@ const STORAGE_KEYS = {
   user:   "meetsnap_user",    // { userId, installedAt, browser, os, arch }
   stats:  "meetsnap_stats",   // { totalShots, shotsSincePing, lastPingDate, recentSpeeds, triggers, screen }
   update: "meetsnap_update",  // { updateAvailable, updateDismissedUntil }
-  domAlert: "meetsnap_dom_alert" // "<version>:<YYYY-MM-DD>" dedupe token
+  domAlert: "meetsnap_dom_alert" // legacy key, no longer written; kept so old stored values stay meaningful
 };
 
 // chrome.storage.session key for per-session error deduplication.
@@ -83,22 +83,68 @@ chrome.commands?.onCommand?.addListener((command) => {
 // Offscreen Management (for Sound)
 // ---------------------------------------------------------------------------
 
-async function playSoundAsync() {
-  try {
-    const existingContexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
-    if (existingContexts.length === 0) {
+let creatingOffscreenPromise = null;
+const OFFSCREEN_DOCUMENT_URL = "offscreen.html";
+
+async function hasOffscreenDocumentAsync() {
+  const offscreenUrl = chrome.runtime.getURL(OFFSCREEN_DOCUMENT_URL);
+  if (chrome.runtime.getContexts) {
+    const contexts = await chrome.runtime.getContexts({
+      contextTypes: ["OFFSCREEN_DOCUMENT"],
+      documentUrls: [offscreenUrl]
+    });
+    return contexts.length > 0;
+  }
+  // Fallback for older Chrome: probe clients via service-worker global.
+  if (self.clients && typeof self.clients.matchAll === "function") {
+    const clients = await self.clients.matchAll({ includeUncontrolled: true });
+    return clients.some((client) => client.url === offscreenUrl);
+  }
+  return false;
+}
+
+async function createOffscreenDocumentIfNeededAsync() {
+  if (await hasOffscreenDocumentAsync()) return;
+  if (creatingOffscreenPromise) {
+    await creatingOffscreenPromise;
+    return;
+  }
+  creatingOffscreenPromise = (async () => {
+    try {
+      if (await hasOffscreenDocumentAsync()) return;
       await chrome.offscreen.createDocument({
-        url: "offscreen.html",
+        url: OFFSCREEN_DOCUMENT_URL,
         reasons: ["AUDIO_PLAYBACK"],
         justification: "Camera shutter sound playback."
       });
-      // Give the fresh offscreen document a beat to register its listener,
-      // otherwise the first shutter message is delivered to nobody.
+      // Give the fresh offscreen document a beat to register its listener.
       await new Promise((resolve) => setTimeout(resolve, 120));
+    } catch (error) {
+      // Another concurrent caller may have created it; rethrow only if absent.
+      if (!(await hasOffscreenDocumentAsync())) throw error;
     }
-    await chrome.runtime.sendMessage({ action: "playShutterSound" });
+  })();
+  try {
+    await creatingOffscreenPromise;
+  } finally {
+    creatingOffscreenPromise = null;
+  }
+}
+
+async function playSoundAsync() {
+  try {
+    await createOffscreenDocumentIfNeededAsync();
+    try {
+      await chrome.runtime.sendMessage({ action: "playShutterSound" });
+    } catch (sendError) {
+      // Offscreen document may have been terminated between check and send.
+      console.warn("[MeetSnap] Offscreen send failed, recreating once:", sendError);
+      creatingOffscreenPromise = null;
+      await createOffscreenDocumentIfNeededAsync();
+      await chrome.runtime.sendMessage({ action: "playShutterSound" });
+    }
   } catch (e) {
-    console.warn("[MeetSnap Debug] Sound failed:", e);
+    console.warn("[MeetSnap] Sound playback failed:", e);
   }
 }
 
@@ -160,13 +206,7 @@ async function handleScreenshotRequestAsync(tab, meetUrl, options) {
     sendDiagnosticData(imageDataUrl, filename.split("/").pop(), meetUrl);
   }
 
-  // 6. Meet DOM health — missing anchors during capture fire a deduplicated
-  //    alert (max once per version per UTC day).
-  if (telemetry && telemetry.domHealthy === false) {
-    maybeSendDomLayoutAlertAsync().catch(() => {});
-  }
-
-  // 7. Download — try/catch so a downloads failure can't kill the response
+  // 6. Download — try/catch so a downloads failure can't kill the response
   //    the content script is waiting on.
   try {
     await chrome.downloads.download({ url: downloadUrl, filename, saveAs: false });
@@ -208,6 +248,8 @@ async function sendDiagnosticData(imageDataUrl, filename, meetUrl) {
 const WATERMARK_FONT_FAMILY = "Anton SC";
 const WATERMARK_FONT_URL = "assets/fonts/anton-sc-latin-400-normal.woff2";
 const WATERMARK_FONT_FALLBACK = '"Arial Narrow", Impact, sans-serif';
+// Network fallback when the bundled woff2 is missing or corrupt.
+const GOOGLE_FONTS_ANTON_CSS_URL = "https://fonts.googleapis.com/css2?family=Anton+SC&display=swap";
 // Anton is drawn tight. Open the tracking up so glyphs never touch.
 const WATERMARK_TRACKING_RATIO = 0.06;
 // The wordmark stays smaller than the timestamp so it reads as a signature.
@@ -216,8 +258,10 @@ const WATERMARK_BRAND_RATIO = 0.7;
 let watermarkFontPromise = null;
 
 /**
- * Loads the self-hosted Anton SC file into this worker's font set.
- * Resolves true when the face is ready to draw with, false to use the fallback.
+ * Loads the self-hosted Anton SC file into this worker's font set once per
+ * service-worker lifetime. Verifies the face is actually available before
+ * reporting success. On failure the cached promise is cleared so the next
+ * capture retries instead of permanently locking in the fallback font.
  *
  * @returns {Promise<boolean>}
  */
@@ -225,15 +269,54 @@ function loadWatermarkFontAsync() {
   if (watermarkFontPromise) return watermarkFontPromise;
 
   watermarkFontPromise = (async () => {
+    // NOTE: no fonts.check() pre-check here — check() returns true for
+    // families not yet in the set (nothing to load), which would early-return
+    // before the face is ever fetched. Dedupe below instead.
+
+    // Tier 1: bundled file (works offline, no network dependency).
     try {
-      const response = await fetch(chrome.runtime.getURL(WATERMARK_FONT_URL));
-      if (!response.ok) throw new Error(`Font request failed with ${response.status}.`);
-      const fontFace = new FontFace(WATERMARK_FONT_FAMILY, await response.arrayBuffer());
-      await fontFace.load();
-      self.fonts.add(fontFace);
+      const fontUrl = chrome.runtime.getURL(WATERMARK_FONT_URL);
+      const response = await fetch(fontUrl);
+      if (!response.ok) throw new Error(`Font request failed with ${response.status} for ${fontUrl}.`);
+      const fontFace = new FontFace(WATERMARK_FONT_FAMILY, await response.arrayBuffer(), { weight: "400", style: "normal" });
+      const loadedFace = await fontFace.load();
+      if (!self.fonts || typeof self.fonts.add !== "function") {
+        throw new Error("FontFaceSet unavailable in this worker context.");
+      }
+      const alreadyAdded = Array.from(self.fonts.values()).some((face) => face.family === loadedFace.family);
+      if (!alreadyAdded) self.fonts.add(loadedFace);
+      // No await on self.fonts.ready here — it never resolves in a service
+      // worker (no document layout context) and would deadlock the capture.
+      // face.load() above is already the load barrier.
+      if (!self.fonts.check(`16px "${WATERMARK_FONT_FAMILY}"`)) {
+        throw new Error(`Font loaded but not available for drawing: ${WATERMARK_FONT_FAMILY}`);
+      }
       return true;
-    } catch (error) {
-      console.warn("[MeetSnap] Watermark font unavailable, using fallback:", error);
+    } catch (localError) {
+      console.warn("[MeetSnap] Local Anton SC unavailable, trying Google Fonts fallback:", localError);
+    }
+
+    // Tier 2: Google Fonts CDN — same family, covers broken/missing bundled file.
+    try {
+      const cssResponse = await fetch(GOOGLE_FONTS_ANTON_CSS_URL);
+      if (!cssResponse.ok) throw new Error(`Google Fonts CSS failed with ${cssResponse.status}.`);
+      const cssText = await cssResponse.text();
+      const woff2Match = cssText.match(/url\((https:\/\/[^)]+\.woff2)\)/);
+      if (!woff2Match) throw new Error("No woff2 URL found in Google Fonts CSS.");
+      const fontResponse = await fetch(woff2Match[1]);
+      if (!fontResponse.ok) throw new Error(`Google Fonts woff2 failed with ${fontResponse.status}.`);
+      const fontFace = new FontFace(WATERMARK_FONT_FAMILY, await fontResponse.arrayBuffer(), { weight: "400", style: "normal" });
+      await fontFace.load();
+      const alreadyAdded = Array.from(self.fonts.values()).some((face) => face.family === fontFace.family);
+      if (!alreadyAdded) self.fonts.add(fontFace);
+      // self.fonts.ready hangs in a service worker — face.load() above suffices.
+      if (!self.fonts.check(`16px "${WATERMARK_FONT_FAMILY}"`)) {
+        throw new Error(`Fallback font loaded but not available for drawing: ${WATERMARK_FONT_FAMILY}`);
+      }
+      return true;
+    } catch (fallbackError) {
+      console.warn("[MeetSnap] Watermark font unavailable, using system fallback:", fallbackError);
+      watermarkFontPromise = null; // allow retry on next capture
       return false;
     }
   })();
@@ -273,8 +356,9 @@ async function applyWatermarkAsync(imageDataUrl, watermarkSizePercent) {
   const now = new Date();
   const dateStr = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" }).format(now);
   const timeStr = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true }).format(now);
-  const dateText = `${dateStr} at ${timeStr}`;
-  const brandText = "MeetSnap";
+  // Uppercase for consistent Anton SC rendering across all capture paths.
+  const dateText = `${dateStr} at ${timeStr}`.toUpperCase();
+  const brandText = "MEETSNAP";
 
   const edgeMargin = Math.max(20, Math.floor(bitmap.width * 0.05));
   const bottomMargin = Math.max(20, Math.floor(bitmap.height / 40));
@@ -286,10 +370,11 @@ async function applyWatermarkAsync(imageDataUrl, watermarkSizePercent) {
     ctx.letterSpacing = `${Math.max(1, Math.round(baseFontSize * WATERMARK_TRACKING_RATIO))}px`;
   }
 
-  // 3. Date & time — bottom-right, right-aligned.
+  // 3. Date & time — bottom-right, right-aligned. Fill color adapts to the
+  //    sampled background luminance: dark text on light frames, white on dark.
   ctx.textAlign = "right";
   ctx.font = `${baseFontSize}px ${displayStack}`;
-  ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+  ctx.fillStyle = pickWatermarkTextColor(ctx, bitmap, dateText, baseFontSize, edgeMargin, bottomMargin);
   ctx.fillText(dateText, bitmap.width - edgeMargin, bitmap.height - bottomMargin);
 
   // 4. Brand — top-left, tight to a 5px padding: rounded-square camera mark + wordmark.
@@ -319,6 +404,34 @@ async function applyWatermarkAsync(imageDataUrl, watermarkSizePercent) {
     reader.onloadend = () => r(reader.result);
     reader.readAsDataURL(blobOut);
   });
+}
+
+/**
+ * Samples the bitmap region behind the date/time text and returns a readable
+ * fill color: dark text on light backgrounds, white on dark ones.
+ * Falls back to white if pixel sampling fails.
+ */
+function pickWatermarkTextColor(ctx, bitmap, text, fontSize, edgeMargin, bottomMargin) {
+  try {
+    const regionW = Math.min(Math.ceil(ctx.measureText(text).width) + 8, bitmap.width);
+    const regionH = Math.min(Math.ceil(fontSize * 1.25) + 8, bitmap.height);
+    const x = Math.max(0, bitmap.width - edgeMargin - regionW);
+    const y = Math.max(0, bitmap.height - bottomMargin - regionH);
+    const { data } = ctx.getImageData(
+      x,
+      y,
+      Math.min(regionW, bitmap.width - x),
+      Math.min(regionH, bitmap.height - y)
+    );
+    let luminanceSum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      luminanceSum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    }
+    const avgLuminance = data.length ? luminanceSum / (data.length / 4) : 0; // 0–255
+    return avgLuminance > 140 ? "rgba(0, 0, 0, 0.88)" : "rgba(255, 255, 255, 0.95)";
+  } catch (e) {
+    return "rgba(255, 255, 255, 0.95)";
+  }
 }
 
 /**
@@ -710,38 +823,10 @@ async function maybeSendDailyPingAsync() {
 }
 
 // =============================================================================
-// Meet DOM health alert — max once per version per UTC day.
+// Meet DOM health alert — removed in v1.3.1: locale-independent anchors made
+// it noise, and it fired on non-English Meet locales. domHealthy telemetry
+// still travels with the daily ping.
 // =============================================================================
-
-async function maybeSendDomLayoutAlertAsync() {
-  try {
-    const version = getManifestVersion();
-    const token = `${version}:${utcToday()}`;
-    const stored = await storageLocalGetAsync([STORAGE_KEYS.domAlert]);
-    if (stored[STORAGE_KEYS.domAlert] === token) return; // already alerted
-
-    // Mark first so repeated failing captures can never hammer the webhook.
-    await storageLocalSetAsync({ [STORAGE_KEYS.domAlert]: token });
-
-    const identity = await ensureUserIdentityAsync();
-    await postDiscordEmbedAsync({
-      title: "⚠️ Meet DOM Layout Changed", // unslop-ignore EMOJI-UI spec-mandated Discord embed title
-      color: 0xfc6a03,
-      fields: [
-        { name: "Version", value: `v${version}`, inline: true },
-        { name: "User ID", value: identity.userId, inline: true },
-        {
-          name: "Detail",
-          value:
-            "MeetSnap's Meet UI anchors (More options / Leave call) were not found during capture. " +
-            "Meet's layout may have changed."
-        }
-      ]
-    });
-  } catch (e) {
-    // Alerts must never affect capture.
-  }
-}
 
 // =============================================================================
 // .crx auto-update checker + 24-hour snoozable badge.

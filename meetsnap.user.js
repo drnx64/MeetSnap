@@ -342,22 +342,73 @@
     document.body.appendChild(toastContainer);
   }
 
+  function isVisibleMeetElement(el) {
+    if (!el || !el.isConnected) return false;
+    try { var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch (e) { return false; }
+  }
+
+  function findMeetButtonByIcon(iconNames) {
+    var names = Array.isArray(iconNames) ? iconNames : [iconNames];
+    for (var n = 0; n < names.length; n++) {
+      var name = names[n];
+      var byAttr = Array.from(document.querySelectorAll('button [data-icon="' + name + '"], [role="button"] [data-icon="' + name + '"]'));
+      for (var a = 0; a < byAttr.length; a++) {
+        var btnA = byAttr[a].closest('button, [role="button"]');
+        if (isVisibleMeetElement(btnA)) return btnA;
+      }
+      var nodes = Array.from(document.querySelectorAll("i, span, [aria-hidden='true']"));
+      for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        if (!node || node.childElementCount !== 0) continue;
+        if ((node.textContent || "").trim() !== name) continue;
+        var btn = node.closest('button, [role="button"]');
+        if (isVisibleMeetElement(btn)) return btn;
+      }
+    }
+    return null;
+  }
+
+  function findMeetControlAnchors() {
+    var anchors = { leaveCall: null, moreOptions: null, controlBar: null };
+    anchors.leaveCall = findMeetButtonByIcon(["call_end"]);
+    anchors.moreOptions = findMeetButtonByIcon(["more_vert"]);
+    var anyAnchor = anchors.leaveCall || anchors.moreOptions;
+    if (anyAnchor) {
+      anchors.controlBar = anyAnchor.closest('[role="region"]') || anyAnchor.parentElement;
+    }
+    if (!anchors.leaveCall) {
+      var lc = document.querySelector('[aria-label="Leave call"], [data-tooltip*="Leave call"]');
+      anchors.leaveCall = lc ? (lc.closest('button, [role="button"]') || lc) : null;
+    }
+    if (!anchors.moreOptions) {
+      var mo = document.querySelector('[aria-label="More options"], [data-tooltip*="More options"]');
+      anchors.moreOptions = mo ? (mo.closest('button, [role="button"]') || mo) : null;
+    }
+    if (!anchors.controlBar) {
+      var any2 = anchors.leaveCall || anchors.moreOptions;
+      anchors.controlBar = any2 ? (any2.closest('[role="region"]') || any2.parentElement) : null;
+    }
+    return anchors;
+  }
+
   function injectIntoMeetUI() {
     if (document.getElementById("meetsnap-native-button")) return true;
 
-    const anchorBtn = document.querySelector('[aria-label="More options"], [data-tooltip*="More options"], [aria-label="Leave call"]');
+    var anchors = findMeetControlAnchors();
+    var anchorBtn = anchors.moreOptions || anchors.leaveCall;
     if (!anchorBtn) return false;
 
-    const controlContainer = anchorBtn.closest('div[role="region"], .jzP6rf, .gSlHI') || anchorBtn.parentElement;
+    var controlContainer = anchors.controlBar || anchorBtn.closest('div[role="region"], .jzP6rf, .gSlHI') || anchorBtn.parentElement;
     if (!controlContainer) return false;
 
-    const buttonWrapper = document.createElement("div");
+    var buttonWrapper = document.createElement("div");
     buttonWrapper.className = "meetsnap-native-wrapper";
 
     nativeButton = buildScreenshotButton(true);
     buttonWrapper.appendChild(nativeButton);
 
-    const target = anchorBtn.closest('.VfPpkd-Bz112c-L19MAt') || anchorBtn;
+    var target = anchorBtn.closest('.VfPpkd-Bz112c-L19MAt, [data-is-tooltip-wrapper], button') || anchorBtn;
+    if (!target.parentElement) return false;
     target.parentElement.insertBefore(buttonWrapper, target);
 
     return true;
@@ -655,21 +706,25 @@
   // ===========================================================================
 
   async function ensureTiledLayoutAsync() {
-    var moreOptionsBtn = document.querySelector('[aria-label="More options"], [data-tooltip*="More options"]');
+    var anchors = findMeetControlAnchors();
+    var moreOptionsBtn = anchors.moreOptions;
     if (!moreOptionsBtn) return;
     moreOptionsBtn.click();
     await new Promise(function(r) { setTimeout(r, 250); });
 
     var menuItems = Array.from(document.querySelectorAll('[role="menuitem"], span'));
-    var layoutBtn = menuItems.find(function(el) { return el.textContent && el.textContent.includes("Change layout"); });
-    if (!layoutBtn) return;
+    var layoutBtn = menuItems.find(function(el) { return el.textContent && /change layout|layout/i.test(el.textContent); });
+    if (!layoutBtn) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+      return;
+    }
     layoutBtn.click();
 
     await new Promise(function(r) { setTimeout(r, 250); });
-    var tiledOption = Array.from(document.querySelectorAll('span, div[role="radio"]')).find(function(el) { return el.textContent === "Tiled"; });
+    var tiledOption = Array.from(document.querySelectorAll('span, div[role="radio"]')).find(function(el) { return (el.textContent || "").trim() === "Tiled"; });
     if (tiledOption) tiledOption.click();
 
-    var closeBtn = document.querySelector('[aria-label="Close"], [data-tooltip="Close"]');
+    var closeBtn = findMeetButtonByIcon(["close"]) || document.querySelector('[aria-label="Close"], [data-tooltip="Close"]');
     if (closeBtn) closeBtn.click();
     else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
   }
@@ -918,7 +973,7 @@
       #meetsnap-toast-container { position: fixed !important; bottom: 80px !important; right: 20px !important; z-index: 2147483647 !important; display: flex !important; flex-direction: column !important; gap: 8px !important; pointer-events: none !important; }
       .meetsnap-toast {
         padding: 10px 14px !important; border-radius: 10px !important; border-left: 3px solid transparent !important;
-        font-family: "DM Mono", "Fira Mono", "Courier New", monospace !important; font-size: 11.5px !important; font-weight: 500 !important;
+        font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif !important; font-size: 11.5px !important; font-weight: 500 !important;
         letter-spacing: 0.015em !important; line-height: 1.45 !important; color: #cdd6e0 !important;
         background: rgba(13, 17, 23, 0.94) !important; backdrop-filter: blur(14px) !important; -webkit-backdrop-filter: blur(14px) !important;
         box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55) !important; max-width: 290px !important; word-break: break-word !important;
@@ -937,7 +992,7 @@
         border: 1px solid rgba(0, 229, 255, 0.18) !important; background: rgba(13, 17, 23, 0.96) !important;
         box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55) !important;
         backdrop-filter: blur(14px) !important; -webkit-backdrop-filter: blur(14px) !important;
-        font-family: "DM Mono", "Fira Mono", monospace !important; font-size: 11px !important; line-height: 1.55 !important; color: #8fa3b1 !important;
+        font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif !important; font-size: 11px !important; line-height: 1.55 !important; color: #8fa3b1 !important;
         opacity: 0 !important; transform: translateY(-10px) !important;
         transition: opacity 0.24s ease, transform 0.24s ease !important;
       }
@@ -955,7 +1010,7 @@
         border: 1px solid rgba(0, 229, 255, 0.18) !important; background: rgba(13, 17, 23, 0.96) !important;
         box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55) !important;
         backdrop-filter: blur(14px) !important; -webkit-backdrop-filter: blur(14px) !important;
-        font-family: "DM Mono", "Fira Mono", monospace !important; font-size: 12px !important; color: #cdd6e0 !important;
+        font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif !important; font-size: 12px !important; color: #cdd6e0 !important;
         opacity: 0 !important; transform: translateY(10px) !important; pointer-events: none !important;
         transition: opacity 0.2s ease, transform 0.2s ease !important;
       }

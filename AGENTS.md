@@ -2,6 +2,24 @@
 
 Chrome Manifest V3 extension. Vanilla JS, no build step, no dependencies.
 
+## Response style
+
+- Default to the `caveman` skill voice when responding to the user: answer first, no fluff, keep every technical fact. Stay in caveman until the user says "stop caveman" or "normal mode".
+
+## Versioning
+
+Every change — fix, minor, or major — bumps the version. Always. `manifest.json` and `version.json` move together.
+
+- Format: `1.MINOR.PATCH`, **natural digits — no leading zeros**. `1.3.1`, `1.10.5`. Chrome parses `1.03.01` as `1.3.1` (strips zeros), so zero-padding is banned. Two digits appear only when the number is genuinely ≥10. Each counts up to `50`.
+- Bump size follows the weight of the change, not the commit count:
+  - **PATCH** `1`–`9`: typo, one-line fix, CSS tweak, small refactor, telemetry constant.
+  - **MINOR** `1`–`9`: new setting, new UI element, new capture behavior, self-contained feature slice.
+  - **MINOR `10`+**: rare. Redesign, architecture change, new subsystem (e.g. telemetry batch).
+  - **MAJOR** `2`: only past `1.xx.50` when the extension breaks compat (storage format, permission set, install flow).
+- Never bump once per commit just to look busy. One logical change = one bump, even across several commits; several tiny edits can share one bump if they land together.
+- Stay on the `1.` line until a genuinely major rewrite. Goal: readable history like `1.2.3` → `1.2.4`, not `7.1.0` after three commits.
+- Purpose: versions must be distinguishable on GitHub releases and in `chrome://extensions` at a glance.
+
 ## Load & test
 
 1. Open `chrome://extensions` → enable Developer mode → **Load unpacked** → select repo root.

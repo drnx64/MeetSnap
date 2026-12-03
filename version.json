@@ -1,6 +1,6 @@
 {
-  "version": "1.2.1",
-  "crxUrl": "https://github.com/drnx64/MeetSnap/releases/download/v1.2.1/MeetSnap-1.2.1.crx",
-  "zipUrl": "https://github.com/drnx64/MeetSnap/releases/download/v1.2.1/MeetSnap-1.2.1.zip",
-  "notes": "Watermark sizing fix for squarer captures, plus a zip install path (Chrome blocks drag-drop .crx installs)."
+  "version": "1.4.1",
+  "crxUrl": "https://github.com/drnx64/MeetSnap/releases/download/v1.4.1/MeetSnap-1.4.1.crx",
+  "zipUrl": "https://github.com/drnx64/MeetSnap/releases/download/v1.4.1/MeetSnap-1.4.1.zip",
+  "notes": "One-click Update-MeetSnap.bat (downloads, extracts, installs via browser shortcuts), update banner now delivers the bat, Anton SC watermark font fix (Google Fonts fallback, contrast-aware date color), locale-independent Meet anchors."
 }
