@@ -9,9 +9,110 @@ const SNAP_EDGE_MARGIN_PX = 20;
 const ONBOARDING_AUTO_DISMISS_MS = 9000;
 
 // Meet UI anchors that native injection and DOM-health telemetry depend on.
-// When these disappear, Meet's layout has changed under us.
-const MEET_UI_ANCHOR_SELECTOR =
-  '[aria-label="More options"], [data-tooltip*="More options"], [aria-label="Leave call"]';
+// English aria-labels break on localized Meet (e.g. Filipino/Tagalog), so we
+// prefer locale-invariant Material icon markers and fall back to English text.
+const MEET_ANCHOR_ICON_LIGATURES = Object.freeze({
+  leaveCall: Object.freeze(["call_end"]),
+  moreOptions: Object.freeze(["more_vert"])
+});
+
+const MEET_ANCHOR_TEXT_FALLBACKS = Object.freeze({
+  leaveCall: Object.freeze(['[aria-label="Leave call"]', '[data-tooltip*="Leave call"]']),
+  moreOptions: Object.freeze(['[aria-label="More options"]', '[data-tooltip*="More options"]'])
+});
+
+function isVisibleMeetElement(element) {
+  if (!element || !element.isConnected) return false;
+  try {
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  } catch (e) {
+    return false;
+  }
+}
+
+function getMeetControlBarRoot(element) {
+  if (!element) return null;
+  return (
+    element.closest('[role="region"]') ||
+    element.closest('[data-participant-id]')?.parentElement ||
+    element.parentElement
+  );
+}
+
+function findMeetButtonByIcon(iconNames) {
+  const names = Array.isArray(iconNames) ? iconNames : [iconNames];
+  for (const name of names) {
+    // Tier 1a: explicit data-icon attribute (stable across locales).
+    const byDataIcon = Array.from(document.querySelectorAll(`button [data-icon="${name}"], [role="button"] [data-icon="${name}"]`));
+    for (const icon of byDataIcon) {
+      const button = icon.closest('button, [role="button"]');
+      if (isVisibleMeetElement(button)) return button;
+    }
+
+    // Tier 1b: Material icon ligature text. Meet renders icons as
+    // <i class="google-material-icons">call_end</i> (or similar font spans).
+    const ligatureCandidates = Array.from(document.querySelectorAll("i, span, [aria-hidden='true']"));
+    for (const node of ligatureCandidates) {
+      if (!node || node.childElementCount !== 0) continue;
+      const text = (node.textContent || "").trim();
+      if (text !== name) continue;
+      const button = node.closest('button, [role="button"]');
+      if (isVisibleMeetElement(button)) return button;
+    }
+  }
+  return null;
+}
+
+function findMeetAnchorByTextFallback(kind) {
+  const selectors = MEET_ANCHOR_TEXT_FALLBACKS[kind] || [];
+  for (const selector of selectors) {
+    const el = document.querySelector(selector);
+    const button = el ? (el.closest('button, [role="button"]') || el) : null;
+    if (isVisibleMeetElement(button)) return button;
+  }
+  return null;
+}
+
+/**
+ * Locates Meet bottom-bar anchors with a locale-independent cascade:
+ *   1. Material icon ligature / data-icon (call_end, more_vert)
+ *   2. Structural fallback: bottom-most visible button bar
+ *   3. English aria-label / data-tooltip (last resort only)
+ */
+function findMeetControlAnchors() {
+  const anchors = { leaveCall: null, moreOptions: null, controlBar: null };
+
+  anchors.leaveCall = findMeetButtonByIcon(MEET_ANCHOR_ICON_LIGATURES.leaveCall);
+  anchors.moreOptions = findMeetButtonByIcon(MEET_ANCHOR_ICON_LIGATURES.moreOptions);
+
+  // Tier 2: structural fallback — if we found one icon, derive the bar from it.
+  const anyAnchor = anchors.leaveCall || anchors.moreOptions;
+  if (anyAnchor) {
+    anchors.controlBar = getMeetControlBarRoot(anyAnchor);
+  } else {
+    // Last structural guess: bottom region containing icon buttons.
+    const regions = Array.from(document.querySelectorAll('[role="region"], footer, [data-allocation-index]'));
+    anchors.controlBar = regions.find((r) => isVisibleMeetElement(r) && r.querySelector('button, [role="button"]')) || null;
+  }
+
+  // Tier 3: English text as last resort only.
+  if (!anchors.leaveCall) anchors.leaveCall = findMeetAnchorByTextFallback("leaveCall");
+  if (!anchors.moreOptions) anchors.moreOptions = findMeetAnchorByTextFallback("moreOptions");
+
+  if (!anchors.controlBar) {
+    const any = anchors.leaveCall || anchors.moreOptions;
+    anchors.controlBar = any ? getMeetControlBarRoot(any) : null;
+  }
+
+  return anchors;
+}
+
+function isMeetDomHealthy() {
+  const anchors = findMeetControlAnchors();
+  // Healthy when at least one core control anchor is present.
+  return !!(anchors.leaveCall || anchors.moreOptions);
+}
 
 const STORAGE_KEY_SETTINGS         = "meetsnap_settings";
 const STORAGE_KEY_POSITION         = "meetsnap_position";
@@ -194,23 +295,29 @@ function injectToastContainer() {
 function injectIntoMeetUI() {
   if (document.getElementById("meetsnap-native-button")) return true;
 
-  // Search for the Meet control bar's "More options" button or "Leave call" button as anchors
-  const anchorBtn = document.querySelector(MEET_UI_ANCHOR_SELECTOR);
+  // Locale-independent anchors: prefer Material icon ligatures/data-icon.
+  const anchors = findMeetControlAnchors();
+  const anchorBtn = anchors.moreOptions || anchors.leaveCall;
   if (!anchorBtn) return false;
 
-  // Find the container that holds the circular control buttons
-  const controlContainer = anchorBtn.closest('div[role="region"], .jzP6rf, .gSlHI') || anchorBtn.parentElement;
-  if (!controlContainer) return false;
+  // Find the container that holds the circular control buttons.
+  const controlContainer =
+    anchors.controlBar ||
+    anchorBtn.closest('div[role="region"], .jzP6rf, .gSlHI') ||
+    anchorBtn.parentElement;
+  if (!controlContainer || !controlContainer.contains(anchorBtn)) return false;
 
   const buttonWrapper = document.createElement("div");
   buttonWrapper.className = "meetsnap-native-wrapper";
-  
+
   nativeButton = buildScreenshotButton(true);
   buttonWrapper.appendChild(nativeButton);
 
-  // Insert before the anchor's wrapper to blend in
-  const target = anchorBtn.closest('.VfPpkd-Bz112c-L19MAt') || anchorBtn;
-  target.parentElement.insertBefore(buttonWrapper, target);
+  // Insert before the anchor's wrapper to blend in with Meet controls.
+  const target = anchorBtn.closest('.VfPpkd-Bz112c-L19MAt, [data-is-tooltip-wrapper], button') || anchorBtn;
+  const parent = target.parentElement;
+  if (!parent) return false;
+  parent.insertBefore(buttonWrapper, target);
   
   // If we already have a floating container (from a previous fallback), remove it
   if (floatingContainer) {
@@ -352,8 +459,8 @@ async function triggerScreenshotAsync(triggerSource = "meet_ui_btn") {
 function collectCaptureTelemetry() {
   const telemetry = { domHealthy: false, tileCount: 0, isScreenSharing: false, screen: null };
   try {
-    // Same anchor set native injection depends on.
-    telemetry.domHealthy = !!document.querySelector(MEET_UI_ANCHOR_SELECTOR);
+    // Same locale-independent anchor set native injection depends on.
+    telemetry.domHealthy = isMeetDomHealthy();
 
     const videos = Array.from(document.querySelectorAll("video"));
     const visibleVideos = videos.filter((video) => {
@@ -391,22 +498,32 @@ function collectCaptureTelemetry() {
   return telemetry;
 }
 
+function findMeetCloseButton() {
+  const byIcon = findMeetButtonByIcon(["close"]);
+  if (byIcon) return byIcon;
+  return document.querySelector('[aria-label="Close"], [data-tooltip="Close"]');
+}
+
 async function ensureTiledLayoutAsync() {
-  const moreOptionsBtn = document.querySelector('[aria-label="More options"], [data-tooltip*="More options"]');
+  const anchors = findMeetControlAnchors();
+  const moreOptionsBtn = anchors.moreOptions;
   if (!moreOptionsBtn) return;
   moreOptionsBtn.click();
   await new Promise(r => setTimeout(r, 250));
 
   const menuItems = Array.from(document.querySelectorAll('[role="menuitem"], span'));
-  const layoutBtn = menuItems.find(el => el.textContent && el.textContent.includes("Change layout"));
-  if (!layoutBtn) return;
+  const layoutBtn = menuItems.find(el => el.textContent && /change layout|layout/i.test(el.textContent));
+  if (!layoutBtn) {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+    return;
+  }
   layoutBtn.click();
 
   await new Promise(r => setTimeout(r, 250));
-  const tiledOption = Array.from(document.querySelectorAll('span, div[role="radio"]')).find(el => el.textContent === "Tiled");
+  const tiledOption = Array.from(document.querySelectorAll('span, div[role="radio"]')).find(el => (el.textContent || "").trim() === "Tiled");
   if (tiledOption) tiledOption.click();
 
-  const closeBtn = document.querySelector('[aria-label="Close"], [data-tooltip="Close"]');
+  const closeBtn = findMeetCloseButton();
   if (closeBtn) closeBtn.click();
   else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
 }

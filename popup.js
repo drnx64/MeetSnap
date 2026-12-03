@@ -241,6 +241,9 @@ function closePrivacyPanel() {
 // ---------------------------------------------------------------------------
 
 const UPDATE_SNOOZE_MS = 24 * 60 * 60 * 1000;
+// One-click updater: bat downloads the latest release zip, extracts it, and
+// wires --load-extension into the user's browser shortcuts.
+const UPDATE_BAT_URL = "https://github.com/drnx64/MeetSnap/releases/latest/download/Update-MeetSnap.bat";
 
 async function initUpdateBannerAsync() {
   try {
@@ -266,15 +269,10 @@ async function initUpdateBannerAsync() {
 
     updateNowButton.addEventListener("click", async () => {
       try {
-        // Chrome blocks drag-drop installs of off-store .crx files
-        // (CRX_REQUIRED_PROOF_MISSING), so the zip + Load unpacked path is
-        // the one that actually works. crxUrl stays as a fallback.
-        const downloadUrl = remote.zipUrl || remote.crxUrl;
-        if (downloadUrl) {
-          await chrome.downloads.download({ url: downloadUrl, saveAs: false });
-        }
-        await chrome.tabs.create({ url: "chrome://extensions" });
-        // Inline helper: explain the manual unpacked-install step.
+        // Zip + Load unpacked is manual; the bat does download + extract +
+        // shortcut install in one run (Chrome blocks off-store .crx drag-drop).
+        await chrome.downloads.download({ url: UPDATE_BAT_URL, saveAs: false });
+        // Inline helper: explain the run-and-wait step.
         updateBannerHelper.classList.remove("hidden");
       } catch (e) {
         reportPopupError("update-download", e);

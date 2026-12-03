@@ -27,7 +27,7 @@
   --color-text-code:    #79c0ff;
 
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "DM Mono", "Fira Mono", "Courier New", monospace;
+  --font-mono: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
 
   --container-max: 1040px;
   --container-pad: clamp(16px, 4vw, 48px);
